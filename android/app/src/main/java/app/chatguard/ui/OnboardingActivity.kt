@@ -1,0 +1,103 @@
+package app.chatguard.ui
+
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import app.chatguard.data.Prefs
+
+/**
+ * Setup screen a parent and child go through together. It states plainly what the app does and
+ * reads, which is what separates a safety tool from spyware. Consent and transparency live here.
+ */
+class OnboardingActivity : AppCompatActivity() {
+
+    // Chat apps that can be monitored, label -> package.
+    private val apps = linkedMapOf(
+        "Discord" to "com.discord",
+        "LINE" to "jp.naver.line.android",
+        "Messenger" to "com.facebook.orca",
+        "Instagram" to "com.instagram.android",
+        "Roblox" to "com.roblox.client",
+        "Free Fire" to "com.dts.freefireth",
+    )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val prefs = Prefs(applicationContext)
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 64, 48, 64) }
+        fun label(s: String, size: Float = 16f) = TextView(this).apply {
+            text = s; textSize = size; setPadding(0, 16, 0, 8)
+        }
+
+        root.addView(label("ChatGuard", 26f))
+        root.addView(label(
+            "แอปนี้ช่วยดูแลความปลอดภัยในแชท โดยจะอ่านเฉพาะการแจ้งเตือนของแอปที่คุณเลือก " +
+                "แล้วส่งให้ AI ช่วยประเมินความเสี่ยง ถ้าพบเรื่องร้ายแรง จะเตือนผู้ใช้ก่อน " +
+                "แล้วแจ้งผู้ปกครองพร้อมข้อความที่พบ แอปนี้ไม่ซ่อนตัว และถอนการติดตั้งได้",
+            14f))
+
+        root.addView(label("ชื่อของบุตรหลานในแชท (ช่วยให้ AI รู้ว่าใครคือผู้ถูกกระทำ)"))
+        val nameField = EditText(this).apply {
+            setText(prefs.childName); hint = "เช่น mint_01"
+        }
+        root.addView(nameField)
+
+        root.addView(label("เลือกแอปที่จะให้ช่วยดูแล"))
+        val checks = apps.map { (name, pkg) ->
+            CheckBox(this).apply { text = name; isChecked = pkg in prefs.monitoredApps }.also { root.addView(it) }
+        }
+
+        root.addView(label("ตั้ง PIN ของผู้ปกครอง (ใช้เปิดดูหลักฐาน)"))
+        val pinField = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "ตัวเลข 4-6 หลัก"
+        }
+        root.addView(pinField)
+
+        val saveBtn = Button(this).apply {
+            text = "บันทึกการตั้งค่า"
+            setOnClickListener {
+                prefs.childName = nameField.text.toString().trim()
+                prefs.monitoredApps = apps.entries.filterIndexed { i, _ -> checks[i].isChecked }
+                    .map { it.value }.toSet()
+                val pin = pinField.text.toString()
+                if (pin.length in 4..6) prefs.setParentPin(pin)
+                if (prefs.parentPinHash.isEmpty()) {
+                    Toast.makeText(this@OnboardingActivity, "กรุณาตั้ง PIN ผู้ปกครอง", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                prefs.onboarded = true
+                Toast.makeText(this@OnboardingActivity, "บันทึกแล้ว", Toast.LENGTH_SHORT).show()
+            }
+        }
+        root.addView(saveBtn, lp())
+
+        val accessBtn = Button(this).apply {
+            text = "เปิดสิทธิ์อ่านการแจ้งเตือน"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+        root.addView(accessBtn, lp())
+
+        val inboxBtn = Button(this).apply {
+            text = "กล่องแจ้งเตือนผู้ปกครอง"
+            setOnClickListener { startActivity(Intent(this@OnboardingActivity, ParentInboxActivity::class.java)) }
+        }
+        root.addView(inboxBtn, lp())
+
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun lp() = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 24 }
+}

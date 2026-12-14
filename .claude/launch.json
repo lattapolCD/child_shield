@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "analyzer-offline",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["tsx", "src/server.ts"],
+      "env": { "USE_LLM": "0" },
+      "port": 8787
+    }
+  ]
+}

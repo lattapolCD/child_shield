@@ -1,5 +1,25 @@
 # Child Shield backend (TypeScript)
 
+## Prototype built so far: paste-a-chat analyzer
+A web page at `/` where a user pastes chat text (`name: message` per line) and gets: severity, threat
+categories, the flagged messages, advice in Thai, Thai laws that may apply, help hotlines, and a SHA-256
+evidence hash with a downloadable JSON report. Nothing is stored server-side.
+
+```
+npm install
+npm run smoke                       # offline checks, no API key needed
+USE_LLM=0 npx tsx src/server.ts     # rules only, no API calls -> http://localhost:8787
+npx tsx src/server.ts               # Claude classifier (claude-opus-5-5; override with CLAUDE_MODEL)
+```
+Credentials for the Claude classifier: `ant auth login`, or set `ANTHROPIC_API_KEY`. If the API call
+fails or is refused, the endpoint falls back to the keyword rules and returns `degraded: true`.
+
+- `POST /v1/analyze` body: `{ rawText }` or `{ messages: [{sender, text, time?}] }`, plus optional `me`, `platform`
+- `src/services/heuristic.ts` keyword rules (Thai + English), `src/services/classifier.ts` Claude structured output
+- `src/legal.ts` category -> laws/hotlines table. **Have a lawyer review it** before showing it to real users
+
+The sections below describe the planned full architecture (device agents, queue, alerts); not built yet.
+
 Receives pseudonymous event metadata from devices, escalates suspicious chat snippets to an LLM
 under a per-child cost cap, and routes alerts with risk-based triage. No images, no stored chat text.
 
