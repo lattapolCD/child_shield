@@ -7,11 +7,18 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Screen capture for in-game chat (Roblox etc.), which is drawn by the game and is not
+         readable via notifications or accessibility. The user grants this each session and the
+         system shows a persistent cast indicator, so it is overt, not covert. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
     <application
         android:name=".ChatGuardApp"
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Material3.DayNight.NoActionBar">
 
         <!-- The home / onboarding screen. Visible, launchable: the child and parent both know it is here. -->
@@ -37,6 +44,12 @@
         <activity
             android:name=".ui.ParentInboxActivity"
             android:exported="false" />
+
+        <!-- Holds the screen-capture session and runs OCR while the child plays. -->
+        <service
+            android:name=".capture.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Reads notifications of the chat apps the user selected. The user must enable this
              in Settings > Notification access; the system shows ChatGuard in that list. -->

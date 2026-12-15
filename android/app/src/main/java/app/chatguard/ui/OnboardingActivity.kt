@@ -1,9 +1,13 @@
 package app.chatguard.ui
 
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import app.chatguard.capture.ScreenCaptureService
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
@@ -32,9 +36,22 @@ class OnboardingActivity : AppCompatActivity() {
         "Free Fire" to "com.dts.freefireth",
     )
 
+    private lateinit var captureLauncher: ActivityResultLauncher<Intent>
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = Prefs(applicationContext)
+
+        // Screen-capture permission result -> start the OCR capture service.
+        captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val data = res.data
+            if (res.resultCode == RESULT_OK && data != null) {
+                ScreenCaptureService.start(this, res.resultCode, data, "เกม")
+                Toast.makeText(this, "เริ่มอ่านแชทในเกมแล้ว (จะมีไอคอนแคปจอค้างไว้)", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "ยังไม่ได้อนุญาตการแคปจอ", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 64, 48, 64) }
         fun label(s: String, size: Float = 16f) = TextView(this).apply {
@@ -89,6 +106,26 @@ class OnboardingActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         root.addView(accessBtn, lp())
+
+        root.addView(label("อ่านแชทในเกม (Roblox ฯลฯ) — ต้องใช้การแคปหน้าจอ เพราะเกมวาดข้อความเอง " +
+            "ไม่ส่งออกมาเป็นการแจ้งเตือน ระบบจะอ่านตัวอักษรบนจอด้วย OCR บนเครื่อง ไม่ส่งภาพออกไปไหน", 13f))
+        val gameOnBtn = Button(this).apply {
+            text = "เปิดการอ่านแชทในเกม (แคปจอ)"
+            setOnClickListener {
+                val mpm = getSystemService(MediaProjectionManager::class.java)
+                captureLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+        root.addView(gameOnBtn, lp())
+
+        val gameOffBtn = Button(this).apply {
+            text = "หยุดการอ่านแชทในเกม"
+            setOnClickListener {
+                ScreenCaptureService.stop(this@OnboardingActivity)
+                Toast.makeText(this@OnboardingActivity, "หยุดแล้ว", Toast.LENGTH_SHORT).show()
+            }
+        }
+        root.addView(gameOffBtn, lp())
 
         val inboxBtn = Button(this).apply {
             text = "กล่องแจ้งเตือนผู้ปกครอง"

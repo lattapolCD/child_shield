@@ -16,10 +16,19 @@
 
 ส่วนที่จงใจ **ไม่ทำ**: ซ่อนไอคอน, กันการถอน, หลบ Play Protect, keylogger, จับภาพหน้าจอแอปอื่น
 
+## สองวิธีอ่านแชท
+- **การแจ้งเตือน** (NotificationListener): ได้ผลกับแอป DM ที่เด้ง notification ทุกข้อความ — Discord, LINE, Messenger, Instagram DM
+- **แคปจอ + OCR** (`capture/`): สำหรับ **แชทในเกม** เช่น Roblox / Free Fire / ROV ที่เกมวาดข้อความเองบนจอ
+  จึงไม่มี notification และ accessibility อ่านไม่ได้ ผู้ใช้กดอนุญาตแคปจอเอง ระบบโชว์ไอคอน cast ค้างไว้
+  (โปร่งใส) แล้ว OCR บนเครื่องด้วย Tesseract (ไทย+อังกฤษ) ไม่ส่งภาพออกนอกเครื่อง
+
 ## โครงสร้าง
 ```
 app/src/main/java/app/chatguard/
   service/ChatNotificationListener.kt  อ่านการแจ้งเตือนแอปที่เลือก, บัฟเฟอร์ต่อบทสนทนา, debounce 4 วิ
+  capture/ScreenCaptureService.kt      แคปจอ (MediaProjection) ทุก 6 วิ → OCR → ป้อน RiskCoordinator
+  capture/OcrEngine.kt                 Tesseract บนเครื่อง (ต้องมี tha/eng.traineddata ใน assets/tessdata)
+  capture/ChatTextParser.kt            แปลงข้อความ OCR เป็นบรรทัดแชท + กันส่งซ้ำ
   risk/RiskCoordinator.kt              เรียก API → รวมสรุป (0-1) หรือ เตือน+แจ้งผู้ปกครอง (2-3)
   data/AnalyzeApi.kt                   POST /v1/analyze (OkHttp)
   data/EvidenceStore.kt               เก็บ alert + หลักฐาน + สรุปรายวัน (ไฟล์ในเครื่อง)
@@ -32,10 +41,21 @@ app/src/main/java/app/chatguard/
 
 ## วิธีรัน
 1. เปิดโฟลเดอร์ `android/` ใน Android Studio (ยังไม่มี gradle wrapper jar — Studio จะสร้างให้ หรือรัน `gradle wrapper`)
-2. รัน backend ไว้ก่อน: ที่รากโปรเจกต์ `USE_LLM=0 npx tsx src/server.ts` (หรือแบบใช้ Claude)
-3. `ANALYZE_BASE_URL` ตั้งไว้ที่ `http://10.0.2.2:8787` = เครื่อง host เมื่อมองจาก emulator
-   - ใช้ HTTP ได้เฉพาะตอน dev; โปรดักชันต้องเป็น HTTPS (Android บล็อก cleartext โดยค่าเริ่มต้น)
-4. ในแอป: กรอกชื่อเด็ก → เลือกแอปที่จะดูแล → ตั้ง PIN → บันทึก → กด "เปิดสิทธิ์อ่านการแจ้งเตือน"
+2. วางไฟล์ OCR: `app/src/main/assets/tessdata/tha.traineddata` และ `eng.traineddata` (ดู README ในโฟลเดอร์นั้น)
+3. รัน backend ไว้ก่อน: ที่รากโปรเจกต์ `USE_LLM=0 npx tsx src/server.ts` (หรือแบบใช้ Claude)
+4. `ANALYZE_BASE_URL` ตั้งไว้ที่ `http://10.0.2.2:8787` = เครื่อง host เมื่อมองจาก emulator
+   - cleartext HTTP เปิดให้เฉพาะ dev ผ่าน `res/xml/network_security_config.xml`; โปรดักชันต้องเป็น HTTPS
+5. ในแอป: กรอกชื่อเด็ก → เลือกแอป → ตั้ง PIN → บันทึก → "เปิดสิทธิ์อ่านการแจ้งเตือน"
+
+## ลองกับเกมจริง (Roblox)
+1. ใส่ traineddata ตามข้อ 2 แล้ว build ลงมือถือจริง (เกมหนัก ๆ ลื่นกว่า emulator)
+2. ในแอป กด **"เปิดการอ่านแชทในเกม (แคปจอ)"** → อนุญาตการแคปจอ (จะมีไอคอน cast ค้างไว้)
+3. เปิด Roblox เล่น/แชท — ทุก 6 วิระบบจะ OCR บริเวณกล่องแชท (มุมล่างซ้าย) แล้วส่งให้ backend
+4. ถ้าเจอความเสี่ยง 2–3 จะเด้งหน้าเตือน 5 วิ แล้วเข้า "กล่องแจ้งเตือนผู้ปกครอง"
+5. ปรับได้ถ้า OCR ไม่ตรง: ช่วงเวลา (`INTERVAL_MS`) และบริเวณ crop (`cropChatArea`) ใน `ScreenCaptureService.kt`
+
+> ข้อจำกัด OCR: ตัวอักษรเล็ก/โปร่ง อ่านพลาดได้ ตำแหน่งกล่องแชทต่างกันตามเกม/จอ อาจต้องจูน crop
+> และการแคปจอกินแบตเตอรี่ ควรให้ผู้ใช้เปิดเฉพาะตอนเล่นเกม
 
 > ยังไม่ได้ compile ในเครื่องนี้ (ไม่มี Android SDK) ถือเป็นโครงเริ่มต้นที่พร้อมเปิดใน Android Studio
 
