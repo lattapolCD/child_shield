@@ -14,6 +14,9 @@ android/local.properties
 android/.idea/
 *.traineddata
 
+# Business / local-only docs
+docs/cost_model.xlsx
+
 # Training artifacts
 training/out/
 training/data/*.jsonl
