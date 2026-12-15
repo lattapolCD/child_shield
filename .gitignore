@@ -8,3 +8,9 @@ android/app/build/
 android/local.properties
 android/.idea/
 *.traineddata
+
+# Training artifacts
+training/out/
+training/data/*.jsonl
+!training/data/labeled.example.jsonl
+__pycache__/

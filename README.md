@@ -10,6 +10,7 @@ npm install
 npm run smoke                       # offline checks, no API key needed
 USE_LLM=0 npx tsx src/server.ts     # rules only, no API calls -> http://localhost:8787
 npx tsx src/server.ts               # Claude classifier (claude-opus-5-5; override with CLAUDE_MODEL)
+CLASSIFIER=qwen npx tsx src/server.ts  # local Qwen via Ollama, no credits (ollama serve)
 ```
 Credentials for the Claude classifier: `ant auth login`, or set `ANTHROPIC_API_KEY`. If the API call
 fails or is refused, the endpoint falls back to the keyword rules and returns `degraded: true`.
@@ -22,6 +23,8 @@ fails or is refused, the endpoint falls back to the keyword rules and returns `d
   - `claude`: Claude vision — best for Thai in images, needs credentials and costs per call
   - Example: `curl localhost:8787/v1/analyze-image -F image=@chat.png -F me=mint_01 -F platform=Roblox`
 - `src/services/heuristic.ts` keyword rules (Thai + English), `src/services/classifier.ts` Claude structured output
+- `src/services/local.ts` local Qwen (Ollama) classifier — no credits; fine-tune it via [training/](training/README.md)
+- `src/services/analysis-schema.ts` shared prompt + output schema used by every LLM classifier
 - `src/legal.ts` category -> laws/hotlines table. **Have a lawyer review it** before showing it to real users
 
 The sections below describe the planned full architecture (device agents, queue, alerts); not built yet.

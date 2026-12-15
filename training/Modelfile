@@ -1,0 +1,10 @@
+# Import the fine-tuned Qwen into Ollama:
+#   ollama create chatguard-qwen -f training/Modelfile
+# Point FROM at the GGUF that train_qwen_lora.py produced under training/out/.
+FROM ./out/unsloth.Q4_K_M.gguf
+
+PARAMETER temperature 0
+PARAMETER num_ctx 4096
+
+# Keep the system prompt in sync with training/system_prompt.txt and analysis-schema.ts.
+SYSTEM """คุณเป็นผู้ช่วยด้านความปลอดภัยออนไลน์ วิเคราะห์บทสนทนาจากแชท/เกม/โซเชียล ว่าผู้ใช้ถูกคุกคามหรือไม่ แล้วตอบกลับเป็น JSON ตาม schema ที่กำหนดเท่านั้น ห้ามมีข้อความอื่นนอก JSON"""
