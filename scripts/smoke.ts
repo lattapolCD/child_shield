@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/app.js";
 import { parseRawChat, type Classifier } from "../src/domain.js";
 import { HeuristicClassifier } from "../src/services/heuristic.js";
+import { LocalClassifier } from "../src/services/local.js";
 import type { VisionTranscriber } from "../src/services/vision.js";
 
 let passed = 0;
@@ -142,6 +143,38 @@ await check("/v1/analyze-image rejects a missing file and an unsupported type", 
   assert.equal((await imageApp.request("/v1/analyze-image", { method: "POST", body: new FormData() })).status, 400);
   const bad = await imageApp.request("/v1/analyze-image", { method: "POST", body: imageForm("application/pdf") });
   assert.equal(bad.status, 415);
+});
+
+// --- LocalClassifier (Qwen via Ollama) with a stubbed HTTP call, no Ollama needed ---
+function ollamaStub(output: unknown): typeof fetch {
+  return (async () =>
+    new Response(JSON.stringify({ message: { content: JSON.stringify(output) } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as unknown as typeof fetch;
+}
+
+await check("LocalClassifier parses a valid Ollama response into a Classification", async () => {
+  const output = {
+    isHarassment: true,
+    severity: "high",
+    categories: ["sexual_harassment", "none"],
+    findings: [{ category: "sexual_harassment", messageIndex: 0, quote: "มาเอากันไหม", reason: "ชวนมีเพศสัมพันธ์" }],
+    summary: "พบการคุกคามทางเพศ",
+    advice: ["เก็บหลักฐาน", "บอกผู้ใหญ่ที่ไว้ใจ"],
+    urgent: true,
+  };
+  const clf = new LocalClassifier({ fetchImpl: ollamaStub(output) });
+  const r = await clf.classify([{ sender: "x", text: "มาเอากันไหม" }], {});
+  assert.equal(r.severity, "high");
+  assert.deepEqual(r.categories, ["sexual_harassment"]); // "none" dropped
+  assert.equal(r.urgent, true);
+  assert.equal(r.findings.length, 1);
+});
+
+await check("LocalClassifier throws on a schema mismatch (so the app falls back)", async () => {
+  const clf = new LocalClassifier({ fetchImpl: ollamaStub({ nope: true }) });
+  await assert.rejects(() => clf.classify([{ sender: "x", text: "hi" }], {}));
 });
 
 console.log(`\n${passed} checks passed`);

@@ -1,13 +1,24 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
+import type { Classifier } from "./domain.js";
 import { ClaudeClassifier } from "./services/classifier.js";
 import { HeuristicClassifier } from "./services/heuristic.js";
+import { LocalClassifier } from "./services/local.js";
 import { TesseractTranscriber } from "./services/ocr.js";
 import { ClaudeVisionTranscriber } from "./services/vision.js";
 
-// USE_LLM=0 forces the offline rules for text (no API calls, no cost).
+// USE_LLM=0 forces the offline rules for text. CLASSIFIER picks the text engine:
+//   heuristic - offline keyword rules (default when USE_LLM=0)
+//   claude    - Claude API (default otherwise; needs credentials + cost)
+//   qwen      - local Qwen via Ollama (no credits; needs `ollama serve`)
 const useLlm = process.env.USE_LLM !== "0";
-const classifier = useLlm ? new ClaudeClassifier() : new HeuristicClassifier();
+const provider = process.env.CLASSIFIER ?? (useLlm ? "claude" : "heuristic");
+const classifier: Classifier =
+  provider === "qwen"
+    ? new LocalClassifier()
+    : provider === "heuristic"
+      ? new HeuristicClassifier()
+      : new ClaudeClassifier();
 
 // IMAGE_OCR picks how /v1/analyze-image reads the image:
 //   tesseract (default) - on-device OCR, works offline and free
