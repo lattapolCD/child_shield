@@ -15,6 +15,12 @@ Credentials for the Claude classifier: `ant auth login`, or set `ANTHROPIC_API_K
 fails or is refused, the endpoint falls back to the keyword rules and returns `degraded: true`.
 
 - `POST /v1/analyze` body: `{ rawText }` or `{ messages: [{sender, text, time?}] }`, plus optional `me`, `platform`
+- `POST /v1/analyze-image` multipart/form-data: file field `image` (png/jpeg/webp/gif, ≤8MB) + optional `me`, `platform`.
+  Reads the chat text out of a screenshot, then runs the same pipeline. OCR engine via `IMAGE_OCR`:
+  - `tesseract` (default): on-device OCR with tesseract.js — works offline and free (`TESSERACT_LANGS` default `tha+eng`;
+    first call downloads the language data, or set `TESSERACT_LANG_PATH` to a local folder for fully offline use)
+  - `claude`: Claude vision — best for Thai in images, needs credentials and costs per call
+  - Example: `curl localhost:8787/v1/analyze-image -F image=@chat.png -F me=mint_01 -F platform=Roblox`
 - `src/services/heuristic.ts` keyword rules (Thai + English), `src/services/classifier.ts` Claude structured output
 - `src/legal.ts` category -> laws/hotlines table. **Have a lawyer review it** before showing it to real users
 
