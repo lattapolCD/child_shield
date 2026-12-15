@@ -1,7 +1,9 @@
 # Import the fine-tuned Qwen into Ollama:
 #   ollama create chatguard-qwen -f training/Modelfile
-# Point FROM at the GGUF that train_qwen_lora.py produced under training/out/.
-FROM ./out/unsloth.Q4_K_M.gguf
+# Point FROM at the GGUF your training produced under training/out/, then edit the path below:
+#   - MLX (Mac, train_qwen_mlx.sh):   ./out/fused/ggml-model-f16.gguf
+#   - Unsloth (cloud GPU):            ./out/unsloth.Q4_K_M.gguf
+FROM ./out/fused/ggml-model-f16.gguf
 
 PARAMETER temperature 0
 PARAMETER num_ctx 4096

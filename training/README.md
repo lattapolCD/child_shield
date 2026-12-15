@@ -17,20 +17,42 @@ Ollama ทับตัวเดิม ไม่ต้องแก้โค้ด
 > หัวใจคือ **ข้อมูล** ไม่ใช่โมเดล: grooming/sextortion/scam ไม่มีในชุดสาธารณะไทย ต้องติดป้ายเอง
 > (ขอความยินยอมแล้ว, ปิดบังข้อมูลส่วนตัว) โมเดล base เป็นแค่จุดเริ่ม
 
-## ขั้นตอน
+## เตรียมเครื่อง (ทำครั้งเดียว)
+```bash
+# ใช้ venv สะอาด — อย่าใช้ conda base (ที่เจอ error "Invalid version: 'music'" และ pyarrow ชนกัน)
+python3 -m venv .venv && source .venv/bin/activate
+
+# Ollama (ไว้รันโมเดลที่เทรนแล้ว) — ถ้ายังไม่มี
+brew install ollama        # หรือโหลดจาก https://ollama.com/download
 ```
+
+## เตรียมข้อมูล (ทุกแพลตฟอร์ม)
+```bash
+python training/prepare_data.py     # อ่าน training/data/labeled.jsonl -> train.jsonl + valid.jsonl
+```
+> `labeled.jsonl` คือไฟล์ข้อมูลจริงของคุณ (มี starter ให้แล้ว คัดลอกจากตัวอย่าง) เพิ่มเคสที่อยากให้ detect ลงไป
+
+## เทรน — เลือกทางตามเครื่อง
+
+### ทาง A: Mac (Apple Silicon) ด้วย MLX  ← เครื่องคุณใช้ทางนี้
+Unsloth/QLoRA ใช้ **ไม่ได้บน Mac** (ต้องการ NVIDIA CUDA) บน Mac ใช้ **MLX** ของ Apple แทน:
+```bash
+pip install -U mlx-lm
+bash training/train_qwen_mlx.sh          # เทรน + merge + export GGUF (ดีฟอลต์ Qwen2.5-3B)
+# RAM: 3B ต้องว่าง ~8-12GB, 7B ต้อง ~16GB+ ; 7B ตั้ง  export MLX_MODEL=Qwen/Qwen2.5-7B-Instruct
+```
+
+### ทาง B: Cloud GPU (ฟรี Colab/Kaggle) ด้วย Unsloth
+เร็วและประหยัด VRAM แต่ต้องมีการ์ด NVIDIA — รันบน Colab แล้วโหลด GGUF กลับมา:
+```bash
 pip install unsloth datasets
-# 1) เตรียมข้อมูล: labeled.jsonl -> train.jsonl / val.jsonl (รูปแบบแชทของ Qwen)
-python training/prepare_data.py --in training/data/labeled.jsonl --out training/data
+python training/train_qwen_lora.py       # export GGUF ไว้ใต้ training/out/
+```
 
-# 2) fine-tune ด้วย QLoRA (ใช้ GPU ~12-16GB สำหรับ 7B; ลองบน Colab/Kaggle ฟรีได้)
-python training/train_qwen_lora.py
-
-# 3) export เป็น GGUF แล้ว import เข้า Ollama
-#    train_qwen_lora.py เซฟ merged GGUF ไว้ที่ training/out/qwen-chatguard.gguf
+## import เข้า Ollama แล้วใช้งาน
+```bash
+# แก้บรรทัด FROM ใน training/Modelfile ให้ชี้ไฟล์ .gguf ที่เทรนได้ (ดูคอมเมนต์ในไฟล์)
 ollama create chatguard-qwen -f training/Modelfile
-
-# 4) ใช้โมเดลที่เทรนแล้ว
 OLLAMA_MODEL=chatguard-qwen CLASSIFIER=qwen npx tsx src/server.ts
 ```
 

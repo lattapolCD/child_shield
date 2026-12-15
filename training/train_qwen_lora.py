@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """QLoRA fine-tune of Qwen2.5-7B-Instruct on the chat JSONL from prepare_data.py (via Unsloth).
 
-Needs a GPU (~12-16GB for 7B 4-bit). Free options: Google Colab, Kaggle.
+CLOUD / NVIDIA ONLY. Unsloth + bitsandbytes require an NVIDIA (CUDA) GPU and DO NOT run on a Mac
+(Apple Silicon). On a MacBook use train_qwen_mlx.sh instead. This path is for a free Colab/Kaggle
+NVIDIA GPU: run it there, download training/out/*.gguf, then `ollama create` locally.
     pip install unsloth datasets
 
 This is a scaffold - tune hyperparameters and the base model to your data size. For a first pass
@@ -46,7 +48,7 @@ def main() -> None:
 
     ds = load_dataset("json", data_files={
         "train": str(DATA / "train.jsonl"),
-        "val": str(DATA / "val.jsonl"),
+        "val": str(DATA / "valid.jsonl"),
     })
     ds = ds.map(fmt, batched=True)
 

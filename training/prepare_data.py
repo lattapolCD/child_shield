@@ -3,7 +3,7 @@
 
 Input  (labeled.jsonl): one JSON per line with keys:
     messages: [{sender, text}], optional me, platform, and label (the target output object)
-Output (train.jsonl / val.jsonl): one JSON per line with:
+Output (train.jsonl / valid.jsonl, the names mlx-lm expects): one JSON per line with:
     {"messages": [{"role":"system",...},{"role":"user",...},{"role":"assistant","content": <label as JSON>}]}
 
 The system prompt and the user layout MUST match what the backend sends at inference time
@@ -49,7 +49,7 @@ def to_chat(example: dict) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--in", dest="inp", required=True)
+    ap.add_argument("--in", dest="inp", default=str(HERE / "data" / "labeled.jsonl"))
     ap.add_argument("--out", dest="out", default=str(HERE / "data"))
     ap.add_argument("--val-frac", type=float, default=0.15)
     ap.add_argument("--seed", type=int, default=42)
@@ -71,7 +71,7 @@ def main() -> None:
 
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for name, part in (("train.jsonl", train), ("val.jsonl", val)):
+    for name, part in (("train.jsonl", train), ("valid.jsonl", val)):
         with open(out / name, "w", encoding="utf-8") as f:
             for r in part:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
