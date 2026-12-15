@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/app.js";
 import { parseRawChat, type Classifier } from "../src/domain.js";
 import { HeuristicClassifier } from "../src/services/heuristic.js";
+import type { VisionTranscriber } from "../src/services/vision.js";
 
 let passed = 0;
 async function check(name: string, fn: () => Promise<void> | void) {
@@ -111,6 +112,36 @@ await check("GET / serves the UI", async () => {
   const res = await app.request("/");
   assert.equal(res.status, 200);
   assert.match(await res.text(), /ตรวจแชท/);
+});
+
+// --- /v1/analyze-image (multipart) with a stub transcriber, no network ---
+const stubTranscriber: VisionTranscriber = { transcribe: async () => parseRawChat(SAMPLE) };
+const imageApp = createApp({ classifier: new HeuristicClassifier(), transcriber: stubTranscriber });
+function imageForm(type: string): FormData {
+  const fd = new FormData();
+  fd.append("image", new File([new Uint8Array([1, 2, 3])], "chat.png", { type }));
+  fd.append("me", "mint_01");
+  return fd;
+}
+
+await check("POST /v1/analyze-image transcribes then analyzes (riskLevel 3, source image)", async () => {
+  const res = await imageApp.request("/v1/analyze-image", { method: "POST", body: imageForm("image/png") });
+  const d = (await res.json()) as any;
+  assert.equal(res.status, 200);
+  assert.equal(d.source, "image");
+  assert.equal(d.riskLevel, 3);
+  assert.ok(d.messages.length > 0);
+});
+
+await check("/v1/analyze-image returns 501 when no transcriber is configured", async () => {
+  const res = await app.request("/v1/analyze-image", { method: "POST", body: imageForm("image/png") });
+  assert.equal(res.status, 501);
+});
+
+await check("/v1/analyze-image rejects a missing file and an unsupported type", async () => {
+  assert.equal((await imageApp.request("/v1/analyze-image", { method: "POST", body: new FormData() })).status, 400);
+  const bad = await imageApp.request("/v1/analyze-image", { method: "POST", body: imageForm("application/pdf") });
+  assert.equal(bad.status, 415);
 });
 
 console.log(`\n${passed} checks passed`);
