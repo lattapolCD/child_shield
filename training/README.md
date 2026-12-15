@@ -19,8 +19,10 @@ Ollama ทับตัวเดิม ไม่ต้องแก้โค้ด
 
 ## เตรียมเครื่อง (ทำครั้งเดียว)
 ```bash
-# ใช้ venv สะอาด — อย่าใช้ conda base (ที่เจอ error "Invalid version: 'music'" และ pyarrow ชนกัน)
-python3 -m venv .venv && source .venv/bin/activate
+# ใช้ venv จาก Homebrew Python — อย่าใช้ conda base
+# (conda ทำให้ pip เพี้ยน "Invalid version: 'music'" และ MLX ไปโหลด MPICH ของ anaconda แล้ว crash)
+conda deactivate 2>/dev/null; deactivate 2>/dev/null
+/opt/homebrew/bin/python3.10 -m venv .venv && source .venv/bin/activate
 
 # Ollama (ไว้รันโมเดลที่เทรนแล้ว) — ถ้ายังไม่มี
 brew install ollama        # หรือโหลดจาก https://ollama.com/download

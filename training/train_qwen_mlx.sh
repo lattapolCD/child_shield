@@ -10,6 +10,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# MLX aborts ("MPI found but ... not Open MPI") if it loads anaconda's MPICH. A conda env makes
+# /opt/anaconda3/lib/libmpi.dylib discoverable, so refuse to run from one and show the fix.
+if [ -n "${CONDA_PREFIX:-}" ]; then
+  echo "A conda env is active ($CONDA_PREFIX) — MLX will crash on anaconda's MPICH." >&2
+  echo "Build the venv from Homebrew Python, outside conda, then retry:" >&2
+  echo "  conda deactivate; rm -rf .venv" >&2
+  echo "  /opt/homebrew/bin/python3.10 -m venv .venv && source .venv/bin/activate" >&2
+  echo "  pip install -U mlx-lm" >&2
+  exit 1
+fi
+
 MODEL="${MLX_MODEL:-Qwen/Qwen2.5-3B-Instruct}"   # export MLX_MODEL=Qwen/Qwen2.5-7B-Instruct if you have the RAM
 DATA="training/data"
 ADAPTER="training/out/adapters"
