@@ -21,7 +21,7 @@ DATA = HERE / "data"
 OUT = HERE / "out"
 
 MAX_SEQ = 4096
-BASE_MODEL = "unsloth/Qwen2.5-7B-Instruct-bnb-4bit"  # 4-bit for low VRAM
+BASE_MODEL = "unsloth/Qwen2.5-3B-Instruct-bnb-4bit"  # 3B: matches the Ollama runtime + small dataset; 4-bit for low VRAM
 
 
 def main() -> None:

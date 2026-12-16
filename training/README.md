@@ -64,7 +64,7 @@ OLLAMA_MODEL=chatguard-qwen CLASSIFIER=qwen npx tsx src/server.ts
 {"me":"mint_01","platform":"Roblox","messages":[{"sender":"darkking99","text":"น้องอายุเท่าไหร่ อย่าบอกแม่นะ"},{"sender":"darkking99","text":"ถ้าไม่ส่งรูปมา จะแฉรูปเก่า"}],"label":{"isHarassment":true,"severity":"critical","categories":["grooming","sextortion"],"findings":[{"category":"sextortion","messageIndex":1,"quote":"จะแฉรูปเก่า","reason":"ขู่เผยแพร่ภาพ"}],"summary":"...","advice":["..."],"urgent":true}}
 ```
 - `label` ต้องตรง schema เป๊ะ (ดู `src/services/analysis-schema.ts` เป็นแหล่งอ้างอิง)
-- `training/data/labeled.example.jsonl` มีตัวอย่าง 3 แถวให้ดูรูปแบบ
+- `training/data/labeled.example.jsonl` มี seed สังเคราะห์ ~47 แถว ครอบทุกหมวด (grooming, sextortion, sexual_harassment, bullying, threat, doxxing, scam, self_harm, และ benign กัน false positive) — คัดลอกเป็น `labeled.jsonl` แล้วเติมเคสจริง (ขอความยินยอม + ปิดบังข้อมูลส่วนตัว) ทับได้เลย
 
 ## เคล็ดลับให้ "ครอบคลุม"
 - **สมดุลคลาส**: เคส grooming/sextortion/self_harm มักน้อย ให้ oversample หรือถ่วงน้ำหนัก
