@@ -1,0 +1,12 @@
+node_modules
+.git
+.venv
+android
+training
+docs
+*.apk
+*.xlsx
+dist
+npm-debug.log
+.DS_Store
+.env

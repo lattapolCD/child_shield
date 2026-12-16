@@ -1,0 +1,57 @@
+# Cloud-LLM deployment: backend (Hono) + Qwen served by Ollama.
+#
+#   docker compose up -d --build
+#
+# The api service is the only one exposed. Ollama has NO auth, so it is kept on the
+# internal network only — never publish port 11434.
+#
+# GPU: uncomment the `deploy:` block under `ollama` on a host with the NVIDIA Container
+# Toolkit. Without it, Ollama runs on CPU (works, but slow — fine for a demo).
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    # --- enable GPU on a cloud host with NVIDIA Container Toolkit ---
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # One-shot: pulls the model into the shared volume, then exits.
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until ollama list >/dev/null 2>&1; do echo "waiting for ollama..."; sleep 2; done
+        ollama pull "${OLLAMA_MODEL:-qwen2.5:7b}"
+        echo "model ${OLLAMA_MODEL:-qwen2.5:7b} ready"
+    restart: "no"
+
+  api:
+    build: .
+    depends_on:
+      - ollama
+    environment:
+      - CLASSIFIER=qwen
+      - OLLAMA_URL=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+      - IMAGE_OCR=${IMAGE_OCR:-tesseract}
+      - HOST=0.0.0.0
+      - PORT=8787
+    ports:
+      - "8787:8787"
+    restart: unless-stopped
+
+volumes:
+  ollama-models:

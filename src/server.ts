@@ -27,8 +27,10 @@ const imageOcr = process.env.IMAGE_OCR ?? "tesseract";
 const transcriber =
   imageOcr === "claude" ? (useLlm ? new ClaudeVisionTranscriber() : undefined) : new TesseractTranscriber();
 const port = Number(process.env.PORT ?? 8787);
+// Bind to 127.0.0.1 locally; set HOST=0.0.0.0 in containers so the port is reachable.
+const hostname = process.env.HOST ?? "127.0.0.1";
 
-serve({ fetch: createApp({ classifier, transcriber }).fetch, port, hostname: "127.0.0.1" }, (info) => {
+serve({ fetch: createApp({ classifier, transcriber }).fetch, port, hostname }, (info) => {
   const ocrName = transcriber ? ("name" in transcriber ? (transcriber as { name: string }).name : "claude") : "off";
   console.log(
     `Chat safety analyzer on http://localhost:${info.port} ` +
