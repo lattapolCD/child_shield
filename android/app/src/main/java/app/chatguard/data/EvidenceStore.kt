@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -32,11 +33,64 @@ class EvidenceStore(context: Context) {
             sha256 = result.sha256,
             createdAtIso = result.analyzedAtIso,
             childChoice = childChoice,
+            source = "cloud",
         )
         val arr = readArray(alertsFile)
         arr.put(alertToJson(rec))
         alertsFile.writeText(arr.toString())
         return rec
+    }
+
+    /**
+     * Tier-1 (on-device) alert raised before the cloud has confirmed. Kept so an offline danger
+     * is never lost; it is superseded by [removePreliminaryFor] once the cloud result lands.
+     */
+    @Synchronized
+    fun addPreliminaryAlert(
+        conversation: String,
+        riskLevel: Int,
+        categories: List<String>,
+        lines: List<ChatLine>,
+    ): AlertRecord {
+        val rec = AlertRecord(
+            id = UUID.randomUUID().toString(),
+            conversation = conversation,
+            riskLevel = riskLevel,
+            categories = categories,
+            summary = "⚠️ ตรวจพบสัญญาณเสี่ยงเบื้องต้นบนเครื่อง กำลังยืนยันกับระบบ (อาจออฟไลน์อยู่)",
+            lines = lines,
+            sha256 = "",
+            createdAtIso = Instant.now().toString(),
+            childChoice = "pending",
+            source = "preliminary",
+        )
+        val arr = readArray(alertsFile)
+        arr.put(alertToJson(rec))
+        alertsFile.writeText(arr.toString())
+        return rec
+    }
+
+    @Synchronized
+    fun hasPreliminaryFor(conversation: String): Boolean {
+        val arr = readArray(alertsFile)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optString("source", "cloud") == "preliminary" && o.getString("conversation") == conversation) return true
+        }
+        return false
+    }
+
+    /** Drops any preliminary alert for a conversation once the cloud result is in (confirm or clear). */
+    @Synchronized
+    fun removePreliminaryFor(conversation: String) {
+        val arr = readArray(alertsFile)
+        val kept = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val isPrelim = o.optString("source", "cloud") == "preliminary" && o.getString("conversation") == conversation
+            if (!isPrelim) kept.put(o)
+        }
+        alertsFile.writeText(kept.toString())
     }
 
     @Synchronized
@@ -79,6 +133,7 @@ class EvidenceStore(context: Context) {
         put("id", r.id); put("conversation", r.conversation); put("riskLevel", r.riskLevel)
         put("categories", JSONArray(r.categories)); put("summary", r.summary)
         put("sha256", r.sha256); put("createdAtIso", r.createdAtIso); put("childChoice", r.childChoice)
+        put("source", r.source)
         put("lines", JSONArray().apply {
             r.lines.forEach { put(JSONObject().put("sender", it.sender).put("text", it.text).put("timeIso", it.timeIso)) }
         })
@@ -99,5 +154,6 @@ class EvidenceStore(context: Context) {
         sha256 = o.getString("sha256"),
         createdAtIso = o.getString("createdAtIso"),
         childChoice = o.optString("childChoice", "pending"),
+        source = o.optString("source", "cloud"),
     )
 }

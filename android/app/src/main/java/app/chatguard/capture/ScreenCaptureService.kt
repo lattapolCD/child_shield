@@ -99,6 +99,7 @@ class ScreenCaptureService : Service() {
 
         ocr.ensureReady() // copies traineddata; no-op if already done
         handler.postDelayed(tick, INTERVAL_MS)
+        running = true
         return START_STICKY
     }
 
@@ -156,6 +157,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopEverything() {
+        running = false
         handler.removeCallbacks(tick)
         virtualDisplay?.release(); virtualDisplay = null
         imageReader?.close(); imageReader = null
@@ -176,6 +178,11 @@ class ScreenCaptureService : Service() {
         private const val FG_ID = 3001
         private const val INTERVAL_MS = 6000L
         private const val WINDOW = 12
+
+        /** True while a capture session is live, so GameWatchService doesn't re-prompt. */
+        @Volatile
+        var running = false
+            private set
 
         fun start(context: Context, resultCode: Int, data: Intent, platform: String) {
             val i = Intent(context, ScreenCaptureService::class.java)

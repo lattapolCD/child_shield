@@ -26,6 +26,7 @@ data class AlertRecord(
     val sha256: String,
     val createdAtIso: String,
     val childChoice: String,     // "pending" | "acknowledged" | "blocked"
+    val source: String = "cloud", // "cloud" (confirmed by LLM) | "preliminary" (on-device, awaiting confirm)
 )
 
 object Categories {

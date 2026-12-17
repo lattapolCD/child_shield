@@ -51,6 +51,21 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- Foreground-app detector (games). The user must enable this in Settings > Accessibility;
+             it only reads which app is in front to start/stop in-game chat monitoring, not content. -->
+        <service
+            android:name=".service.GameWatchService"
+            android:exported="false"
+            android:label="@string/game_watch_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/game_watch_config" />
+        </service>
+
         <!-- Reads notifications of the chat apps the user selected. The user must enable this
              in Settings > Notification access; the system shows ChatGuard in that list. -->
         <service

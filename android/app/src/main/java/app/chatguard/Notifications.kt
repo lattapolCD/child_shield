@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import app.chatguard.data.AlertRecord
+import app.chatguard.ui.OnboardingActivity
 import app.chatguard.ui.ParentInboxActivity
 import app.chatguard.ui.WarningActivity
 
@@ -17,6 +18,7 @@ object Notifications {
 
     const val ID_WARNING = 1001
     const val ID_PARENT_BASE = 2000
+    const val ID_CAPTURE_SUGGEST = 1500
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -55,6 +57,27 @@ object Notifications {
             .setAutoCancel(true)
             .build()
         context.getSystemService(NotificationManager::class.java).notify(ID_WARNING, n)
+    }
+
+    /**
+     * Shown when the child opens a watched game but screen capture isn't running yet. Capture needs
+     * a one-time user gesture (MediaProjection consent), so we prompt instead of starting silently.
+     */
+    fun showCaptureSuggestion(context: Context, gameLabel: String) {
+        val intent = Intent(context, OnboardingActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = PendingIntent.getActivity(
+            context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = Notification.Builder(context, CH_STATUS)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("เปิดเกม $gameLabel อยู่")
+            .setContentText("แตะเพื่อเริ่มให้ ChatGuard ช่วยดูแลแชทในเกมนี้")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(ID_CAPTURE_SUGGEST, n)
     }
 
     /** Local notification to the parent. Opens the PIN-protected inbox. */

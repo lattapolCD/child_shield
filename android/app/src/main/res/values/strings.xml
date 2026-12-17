@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">ChatGuard</string>
     <string name="listener_label">อ่านการแจ้งเตือนแชทเพื่อช่วยดูแลความปลอดภัย</string>
+    <string name="game_watch_label">ตรวจจับเมื่อเปิดเกม เพื่อช่วยดูแลแชทในเกม</string>
+    <string name="game_watch_description">ใช้เพื่อรู้ว่ากำลังเปิดเกมที่เลือกไว้หรือไม่ จะได้เริ่ม/หยุดการช่วยดูแลแชทในเกมให้อัตโนมัติ ไม่ได้อ่านเนื้อหาหน้าจอด้วยบริการนี้</string>
 </resources>
