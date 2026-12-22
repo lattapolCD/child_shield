@@ -43,6 +43,25 @@ export const AnalyzeRequest = z
   });
 export type AnalyzeRequest = z.infer<typeof AnalyzeRequest>;
 
+/**
+ * Request for the on-device *screener* stand-in (/v1/screen): any mix of chat text, one image,
+ * and one audio clip (both base64, no `data:` prefix). Returns only a verdict — nothing is stored.
+ */
+export const ScreenRequest = z
+  .object({
+    me: z.string().trim().max(100).optional(),
+    platform: z.string().trim().max(50).optional(),
+    messages: z.array(ChatMessage).max(200).optional(),
+    rawText: z.string().trim().max(20000).optional(),
+    image: z.string().max(12_000_000).optional(),
+    audio: z.string().max(12_000_000).optional(),
+  })
+  .strict()
+  .refine((r) => Boolean(r.messages?.length || r.rawText || r.image || r.audio), {
+    message: "send at least one of messages, rawText, image or audio",
+  });
+export type ScreenRequest = z.infer<typeof ScreenRequest>;
+
 export interface Finding {
   category: Category;
   /** Index into the normalized messages array. */

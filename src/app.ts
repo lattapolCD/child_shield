@@ -1,8 +1,18 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { AnalyzeRequest, parseRawChat, riskAction, riskLevel, type ChatMessage, type Classifier } from "./domain.js";
+import {
+  AnalyzeRequest,
+  parseRawChat,
+  riskAction,
+  riskLevel,
+  ScreenRequest,
+  type ChatMessage,
+  type Classifier,
+} from "./domain.js";
 import { HELP_CHANNELS, LEGAL_DISCLAIMER, lawsFor } from "./legal.js";
+import type { EmbeddingScreener } from "./services/embedding.js";
+import { EventStore, SafetyEvent } from "./services/events.js";
 import { HeuristicClassifier } from "./services/heuristic.js";
 import type { VisionTranscriber } from "./services/vision.js";
 import { UI_HTML } from "./ui.js";
@@ -23,8 +33,11 @@ export function createApp(deps: {
   classifier: Classifier;
   fallback?: Classifier;
   transcriber?: VisionTranscriber;
+  screener?: EmbeddingScreener;
+  events?: EventStore;
 }) {
   const fallback = deps.fallback ?? new HeuristicClassifier();
+  const events = deps.events ?? new EventStore();
   const app = new Hono();
 
   /** Shared pipeline: classify (with fallback), then build the full response body. */
@@ -61,7 +74,12 @@ export function createApp(deps: {
 
   app.get("/", (c) => c.html(UI_HTML));
   app.get("/healthz", (c) =>
-    c.json({ ok: true, classifier: deps.classifier.name, imageAnalysis: Boolean(deps.transcriber) }),
+    c.json({
+      ok: true,
+      classifier: deps.classifier.name,
+      imageAnalysis: Boolean(deps.transcriber),
+      screener: deps.screener?.name ?? null,
+    }),
   );
 
   app.post(
@@ -119,6 +137,85 @@ export function createApp(deps: {
       return respond(c, messages, { me, platform }, { source: "image" });
     },
   );
+
+  // The on-device screener stand-in (tier 1b): embed text/image/audio and return ONLY a verdict.
+  // Nothing is stored, no LLM is called, and the media is held in memory for the model call only.
+  app.post(
+    "/v1/screen",
+    bodyLimit({ maxSize: 16 * 1024 * 1024, onError: (c) => c.json({ error: "body too large (max 16MB)" }, 413) }),
+    async (c) => {
+      if (!deps.screener) {
+        return c.json({ error: "screening is off; start the server with the embedding model available" }, 501);
+      }
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: "invalid JSON" }, 400);
+      }
+      const parsed = ScreenRequest.safeParse(body);
+      if (!parsed.success) return c.json({ error: "invalid request", issues: parsed.error.issues }, 400);
+      const req = parsed.data;
+
+      const t0 = Date.now();
+      const modalities: Record<string, unknown> = {};
+      let level = 0;
+      try {
+        if (req.messages?.length || req.rawText) {
+          const messages = req.messages ?? parseRawChat(req.rawText!);
+          const r = await deps.screener.screenText(messages, { me: req.me });
+          modalities.text = {
+            riskLevel: r.riskLevel,
+            risky: r.risky,
+            categories: r.categories,
+            urgent: r.urgent,
+            findings: r.findings,
+          };
+          level = Math.max(level, r.riskLevel);
+        }
+        if (req.image) {
+          const v = await deps.screener.screenImage(req.image);
+          modalities.image = v;
+          if (!v.safe) level = 3;
+        }
+        if (req.audio) {
+          const v = await deps.screener.screenAudio(req.audio);
+          modalities.audio = v;
+          if (!v.safe) level = Math.max(level, 3);
+        }
+      } catch (err) {
+        console.error("[screen] embedding failed:", (err as Error).message);
+        return c.json({ error: "screening model unavailable" }, 502);
+      }
+
+      return c.json({
+        riskLevel: level,
+        risky: level >= 2,
+        action: riskAction(level as 0 | 1 | 2 | 3),
+        platform: req.platform,
+        modalities,
+        ms: Date.now() - t0,
+      });
+    },
+  );
+
+  // The metadata-only event store (the "server" box). It accepts and returns NO chat text or media.
+  app.post("/v1/events", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON" }, 400);
+    }
+    const parsed = SafetyEvent.safeParse(body);
+    if (!parsed.success) return c.json({ error: "invalid event", issues: parsed.error.issues }, 400);
+    return c.json({ ok: true, event: events.add(parsed.data) }, 201);
+  });
+
+  app.get("/v1/events", (c) => {
+    const limit = Math.min(Number(c.req.query("limit") ?? 100) || 100, 500);
+    return c.json({ events: events.list(limit) });
+  });
 
   return app;
 }

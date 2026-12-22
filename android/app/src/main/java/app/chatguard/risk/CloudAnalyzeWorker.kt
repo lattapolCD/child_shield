@@ -13,8 +13,10 @@ import androidx.work.WorkerParameters
 import app.chatguard.Notifications
 import app.chatguard.data.AnalyzeApi
 import app.chatguard.data.ChatLine
+import app.chatguard.data.EventApi
 import app.chatguard.data.EvidenceStore
 import app.chatguard.data.Prefs
+import app.chatguard.data.ScreenApi
 import app.chatguard.data.Serde
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,12 +38,19 @@ class CloudAnalyzeWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         if (lines.isEmpty()) return Result.success()
 
         val store = EvidenceStore(applicationContext)
+        val childName = Prefs(applicationContext).childName
         return try {
-            val result = withContext(Dispatchers.IO) {
-                AnalyzeApi().analyze(Prefs(applicationContext).childName, platform, lines)
+            // Tier 1b: the embedding screener stand-in. If it (and the keyword tier) say the
+            // conversation is safe, nothing leaves the device.
+            val verdict = withContext(Dispatchers.IO) { ScreenApi().screen(childName, platform, lines) }
+            val hadPreliminary = store.hasPreliminaryFor(conversation)
+            if (!verdict.risky && !hadPreliminary) {
+                return Result.success()
             }
 
-            val hadPreliminary = store.hasPreliminaryFor(conversation)
+            // Tier 2: the cloud LLM explains and advises; this is the authoritative result.
+            val result = withContext(Dispatchers.IO) { AnalyzeApi().analyze(childName, platform, lines) }
+
             if (result.action == "alert") {
                 val alert = store.addAlert(conversation, result, lines, childChoice = "pending")
                 // If tier one already warned the child, don't show the warning twice; always
@@ -50,6 +59,10 @@ class CloudAnalyzeWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
                     Notifications.showChildWarning(applicationContext, alert.id, conversation, DEFAULT_COUNTDOWN)
                 }
                 Notifications.showParentAlert(applicationContext, alert)
+                // Send ONLY metadata to the server (no chat text, no media).
+                runCatching {
+                    withContext(Dispatchers.IO) { EventApi().post(conversationId(conversation), platform, result) }
+                }.onFailure { android.util.Log.w("ChatGuard", "event post failed: ${it.message}") }
             } else {
                 store.addToDigest(result)
             }
@@ -61,6 +74,10 @@ class CloudAnalyzeWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
         }
     }
+
+    /** Opaque id for the conversation — a hash, never the chat content. */
+    private fun conversationId(conversation: String): String =
+        Integer.toHexString(conversation.hashCode())
 
     companion object {
         private const val KEY_LINES = "lines"
