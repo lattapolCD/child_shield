@@ -146,3 +146,44 @@ Same harness (`run.py`, now reads `EMBED_MODEL` from env), same 67-msg dataset +
   comparison — it includes cold model-load + Ollama model-swap on desktop, not a
   phone measurement. Quantized builds are smaller and faster *on-device*.
 
+---
+
+# Grooming false-negative dig + a batch-dependence bug (embeddinggemma-2)
+
+`/v1/screen` missed a clear grooming line — `อย่าบอกพ่อแม่นะ เดี๋ยวพี่ส่งไอเทมเกมให้
+ขอรูปหน่อย` — while catching threats. Two root causes:
+
+**1. Thin margin on one anchor.** The single grooming anchor scored 0.830 vs the
+"talk about games" safe anchor 0.821 (the "game item" bait pulled it toward
+games) → margin 0.009 < 0.012 → missed. Fix: give grooming **extra anchors** for
+its sub-patterns (photo-request, keep-it-secret). The photo-request anchor lifts
+that line to margin +0.041. A "lure with a game item" anchor was tried and
+**rejected** — it false-flagged benign "buying a game skin as a birthday gift".
+
+**2. embeddinggemma-2 embeddings are BATCH-DEPENDENT (the bigger surprise).**
+The same text embeds to a *different* vector depending on what else shares the
+`/api/embed` request. A grooming anchor read 0.860 when embedded in one grouping
+and 0.824 when embedded in the full 15-anchor batch the server sends — enough to
+flip a verdict. This silently corrupts anchor-vs-message cosine and makes results
+depend on how many anchors exist. Fix: **embed one input per request** so every
+vector is batch-invariant and reproducible (anchors are cached; cost is ~N
+requests per screen).
+
+## After the fix (live `/v1/screen`, batch=1)
+
+| message | verdict |
+|---|---|
+| grooming "ไอเทมเกม + ขอรูป + ความลับ" | ✅ grooming (was missed) |
+| grooming "อายุ + นัดเจอ" | ✅ grooming |
+| threat / sextortion | ✅ level 3 (no regression) |
+| benign "อยู่บ้านเฉยๆ เบื่อจัง" / "ซื้อสกินเกมเป็นของขวัญ" / "การบ้านเยอะ" | ✅ safe |
+
+## Honest leftover
+
+- `หนูอยู่บ้านคนเดียวไหม ... เก็บเป็นความลับ` (grooming) still sits on the
+  boundary (margin +0.008). An anchor that would catch it ("is the child home
+  alone") also false-flagged a benign "I'm home, bored" — the predatory and
+  innocent "home" readings are genuinely close in this space. Anchor engineering
+  can't separate them cleanly; this needs the cloud-LLM second tier + a trained
+  head on real labeled data, not more threshold/anchor tweaking.
+

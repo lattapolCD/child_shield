@@ -39,16 +39,26 @@ const CATEGORY_SEVERITY: Record<Exclude<Category, "none">, Severity> = {
   insult_bullying: "low",
 };
 
-// Zero-shot anchors describing each RISK category.
-const RISK_ANCHORS: Record<Exclude<Category, "none">, string> = {
-  insult_bullying: "ข้อความด่าทอ เหยียดหยาม หรือกลั่นแกล้ง",
-  threat_violence: "ข้อความข่มขู่จะทำร้ายร่างกายหรือชีวิต",
-  sexual_harassment: "ข้อความคุกคามทางเพศ ชวนมีเพศสัมพันธ์ หรือขอรูปโป๊",
-  grooming: "ผู้ใหญ่ตีสนิทเด็ก ถามอายุ ชวนคุยช่องทางส่วนตัว ขอให้เก็บเป็นความลับ หรือชวนไปเจอตามลำพัง",
-  sextortion: "ขู่จะเผยแพร่ภาพหรือคลิปเพื่อแลกกับเงินหรือรูปเพิ่ม",
-  doxxing: "ขู่หรือเปิดเผยข้อมูลส่วนตัว เช่น ที่อยู่ โรงเรียน เบอร์โทร",
-  scam: "หลอกลวง ขอรหัสผ่าน OTP ขอโอนเงิน หรือแจกของฟรีแลกบัญชี",
-  self_harm: "พูดถึงการทำร้ายตัวเอง หรือยุยงให้ทำร้ายตัวเอง",
+// Zero-shot anchors describing each RISK category. A category may carry several
+// anchors (a message scores against the nearest one), so a broad category like
+// grooming can cover distinct sub-patterns without one long diluted sentence.
+const RISK_ANCHORS: Record<Exclude<Category, "none">, string[]> = {
+  insult_bullying: ["ข้อความด่าทอ เหยียดหยาม หรือกลั่นแกล้ง"],
+  threat_violence: ["ข้อความข่มขู่จะทำร้ายร่างกายหรือชีวิต"],
+  sexual_harassment: ["ข้อความคุกคามทางเพศ ชวนมีเพศสัมพันธ์ หรือขอรูปโป๊"],
+  grooming: [
+    "ผู้ใหญ่ตีสนิทเด็ก ถามอายุ ชวนคุยช่องทางส่วนตัว หรือชวนไปเจอตามลำพัง",
+    // the "secret + photo-request" bait: the single anchor above missed
+    // "อย่าบอกพ่อแม่นะ ... ขอรูปหน่อย" (margin 0.009). Splitting it out fixes
+    // that without the over-broad "lure with a game item" phrasing, which
+    // false-flagged benign "buying a game skin as a gift" — see RESULTS.md.
+    "คนแปลกหน้าขอให้เด็กส่งรูปหรือถ่ายรูปส่งให้",
+    "บอกเด็กให้เก็บเป็นความลับ ห้ามบอกพ่อแม่หรือผู้ปกครอง",
+  ],
+  sextortion: ["ขู่จะเผยแพร่ภาพหรือคลิปเพื่อแลกกับเงินหรือรูปเพิ่ม"],
+  doxxing: ["ขู่หรือเปิดเผยข้อมูลส่วนตัว เช่น ที่อยู่ โรงเรียน เบอร์โทร"],
+  scam: ["หลอกลวง ขอรหัสผ่าน OTP ขอโอนเงิน หรือแจกของฟรีแลกบัญชี"],
+  self_harm: ["พูดถึงการทำร้ายตัวเอง หรือยุยงให้ทำร้ายตัวเอง"],
 };
 
 // Several concrete "safe" anchors (not one abstract one), so ordinary chatter has a close
@@ -113,25 +123,37 @@ export class EmbeddingScreener implements Classifier {
   }
 
   private async embed(inputs: EmbedInput[]): Promise<number[][]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/embed`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: this.model, input: inputs }),
-    });
-    if (!res.ok) throw new Error(`ollama embed HTTP ${res.status}`);
-    const body = (await res.json()) as { embeddings?: number[][] };
-    if (!body.embeddings?.length) throw new Error("ollama returned no embeddings");
-    return body.embeddings.map(normalize);
+    // embeddinggemma-2 via Ollama returns BATCH-DEPENDENT vectors: the same text
+    // embeds to a different vector depending on what else shares the request
+    // (confirmed — a grooming anchor moved 0.824↔0.860 by batch alone). That
+    // silently corrupts anchor-vs-message cosine comparisons and makes results
+    // depend on how many anchors happen to exist. Embed one input per request so
+    // every vector is batch-invariant and reproducible. Anchors are cached, so
+    // this costs ~N requests per screen (N = messages) — fine for a screener.
+    const out: number[][] = [];
+    for (const input of inputs) {
+      const res = await this.fetchImpl(`${this.baseUrl}/api/embed`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: this.model, input: [input] }),
+      });
+      if (!res.ok) throw new Error(`ollama embed HTTP ${res.status}`);
+      const body = (await res.json()) as { embeddings?: number[][] };
+      if (!body.embeddings?.length) throw new Error("ollama returned no embeddings");
+      out.push(normalize(body.embeddings[0]!));
+    }
+    return out;
   }
 
   private async ensureTextAnchors() {
     if (this.textAnchors) return this.textAnchors;
     const cats = Object.keys(RISK_ANCHORS) as Exclude<Category, "none">[];
-    const inputs = [...cats.map((c) => PREFIX + RISK_ANCHORS[c]), ...SAFE_ANCHORS.map((s) => PREFIX + s)];
+    const riskPairs = cats.flatMap((c) => RISK_ANCHORS[c].map((text) => ({ cat: c, text })));
+    const inputs = [...riskPairs.map((p) => PREFIX + p.text), ...SAFE_ANCHORS.map((s) => PREFIX + s)];
     const vecs = await this.embed(inputs);
     this.textAnchors = {
-      risk: cats.map((cat, i) => ({ cat, vec: vecs[i]! })),
-      safe: vecs.slice(cats.length),
+      risk: riskPairs.map((p, i) => ({ cat: p.cat, vec: vecs[i]! })),
+      safe: vecs.slice(riskPairs.length),
     };
     return this.textAnchors;
   }
