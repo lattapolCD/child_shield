@@ -3,8 +3,10 @@ import type { ChatMessage, Classification, Classifier } from "../domain.js";
 import { ANALYSIS_SYSTEM, buildUserPrompt, finalize, OutputSchema } from "./analysis-schema.js";
 
 /**
- * Classifier backed by a local model served by Ollama (default: Qwen). No API credits.
- * Run `ollama pull qwen2.5:7b` and `ollama serve`, then start the backend with CLASSIFIER=qwen.
+ * Classifier backed by a local model served by Ollama. No API credits.
+ * Default model is `chatguard-qwen`, the fine-tuned build created from training/Modelfile
+ * (`ollama create chatguard-qwen -f training/Modelfile`). Start `ollama serve`, then run the
+ * backend with CLASSIFIER=qwen. Override the model with OLLAMA_MODEL (e.g. qwen2.5:3b).
  *
  * Uses Ollama's structured-output `format` (a JSON schema) so the model returns our exact shape.
  * On any error it throws, so the app falls back to the offline keyword rules.
@@ -18,7 +20,7 @@ export class LocalClassifier implements Classifier {
 
   constructor(opts: { baseUrl?: string; model?: string; fetchImpl?: typeof fetch } = {}) {
     this.baseUrl = (opts.baseUrl ?? process.env.OLLAMA_URL ?? "http://localhost:11434").replace(/\/$/, "");
-    this.model = opts.model ?? process.env.OLLAMA_MODEL ?? "qwen2.5:7b";
+    this.model = opts.model ?? process.env.OLLAMA_MODEL ?? "chatguard-qwen";
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.name = `local:${this.model}`;
     this.jsonSchema = z.toJSONSchema(OutputSchema);
