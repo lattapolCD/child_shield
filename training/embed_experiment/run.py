@@ -13,6 +13,7 @@ Ollama serving `embeddinggemma`.
     .venv/bin/python training/embed_experiment/run.py
 """
 import json
+import os
 import re
 import sys
 import time
@@ -22,7 +23,9 @@ import numpy as np
 import requests
 
 OLLAMA = "http://localhost:11434/api/embed"
-MODEL = "embeddinggemma"
+# Override to compare quantized builds, e.g.
+#   EMBED_MODEL=hf.co/unsloth/embeddinggemma-300m-GGUF:Q4_0
+MODEL = os.environ.get("EMBED_MODEL", "embeddinggemma")
 # EmbeddingGemma is trained with task prefixes; "classification" is the right one here.
 PREFIX = "task: classification | query: "
 

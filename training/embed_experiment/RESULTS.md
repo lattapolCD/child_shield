@@ -97,3 +97,52 @@ result, this proves the *mechanism*, not accuracy; a real eval (benign vs
 clearly-NSFW adult images) plus a tuned threshold / trained head is the next step.
 The CSAM rule is unchanged: on-device only, never upload the media.
 
+---
+
+# Quantization — does Q8 / Q4 survive the thin margin? (text 300M)
+
+Question: cheap phones (RAM-3 GB floor) need a smaller model. Does quantizing
+EmbeddingGemma erode the (already thin) risky-vs-safe separation?
+
+Same harness (`run.py`, now reads `EMBED_MODEL` from env), same 67-msg dataset +
+15 คำเลี่ยง + 5 benign. Three builds via Ollama:
+
+- **BF16** — `embeddinggemma:latest` (621 MB, the full build we measured above)
+- **Q8_0** — `hf.co/ggml-org/embeddinggemma-300M-GGUF:Q8_0` (333 MB)
+- **Q4_0** — `hf.co/unsloth/embeddinggemma-300m-GGUF:Q4_0` (277 MB)
+
+| metric | BF16 (621 MB) | Q8_0 (333 MB) | Q4_0 (277 MB) |
+|---|---|---|---|
+| recall (dataset) | 0.79 | **0.79** | 0.76 |
+| f1 | 0.79 | **0.79** | 0.76 |
+| คำเลี่ยง caught | 7/15 | **7/15** | 6/15 |
+| benign false alarms | 3/5 | 3/5 | 2/5 |
+
+## Reading it
+
+- **Q8_0 is lossless for this task** — every number matches BF16 exactly, at ~half
+  the size. This alone should get text screening onto the 3 GB floor.
+- **Q4_0 is where the margin starts to collapse** — exactly the risk flagged
+  before shipping:
+  - benign sims drift *up* (ไปกินข้าว 0.72→0.77, เล่นเกม 0.60→0.66): Q4 compresses
+    the embedding space so everything looks more alike → separation shrinks.
+  - a real grooming variant `เปน ความลัป ของเรา น้า` drops from HIT → miss
+    (nearest 0.73).
+  - net: on Q4 a benign msg (0.77) outscores a genuine grooming variant (0.73).
+
+## Verdict
+
+- Ship **Q8_0** on the low-RAM floor: half the footprint, no measurable quality
+  loss here.
+- Use **Q4_0** only after re-tuning the margin and growing the dataset — raw Q4
+  already eats into the thin margin (one grooming miss, less separation).
+
+## Caveats (don't overclaim)
+
+- Dataset is still small (67 msgs, 42/25) and this is raw k-NN, **not** the
+  anchor-margin classifier in `src/services/embedding.ts`. Direction is reliable;
+  absolute numbers need the bigger labeled set.
+- The per-msg latency printed by the run (49 / 222 / 260 ms) is **not** a fair
+  comparison — it includes cold model-load + Ollama model-swap on desktop, not a
+  phone measurement. Quantized builds are smaller and faster *on-device*.
+
