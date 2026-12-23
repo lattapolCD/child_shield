@@ -187,3 +187,56 @@ requests per screen).
   can't separate them cleanly; this needs the cloud-LLM second tier + a trained
   head on real labeled data, not more threshold/anchor tweaking.
 
+
+---
+
+# Trained head vs embedding-anchor — does "fine-tuning" beat hand-tuned anchors?
+
+The "honest leftover" above guessed a *trained head on labeled data* would help.
+This section tests that directly, on the SAME `embeddinggemma` embeddings and the
+SAME labeled set, so the only thing that changes is the decision method.
+
+- **A — embedding-ANCHOR**: production method (cosine vs risk/safe anchors, margin 0.012).
+- **B — trained HEAD**: logistic regression on the embeddings (z-scored, L2), the
+  realistic "fine-tune" for this data size. (kNN shown for reference.)
+
+Script: `training/embed_experiment/fine_vs_anchor.py`. Task: binary risky-vs-safe — **per-category
+training is not honest here** (doxxing=1, self_harm/threat/sextortion=3 examples each).
+Dataset after de-dup: 67 attacker-side messages (42 risky / 25 safe).
+
+## (1) labeled set, leave-one-out
+
+| method | acc | precision | recall | f1 |
+|---|---|---|---|---|
+| A embedding-anchor | 0.72 | 0.81 | 0.71 | 0.76 |
+| **B trained head** | **0.76** | 0.81 | **0.81** | **0.81** |
+| kNN (ref) | 0.73 | 0.79 | 0.79 | 0.79 |
+
+## (2) obfuscation / คำเลี่ยง (15, all should flag) · (3) benign (5, none should flag)
+
+| method | obfuscation caught | benign false alarms |
+|---|---|---|
+| A embedding-anchor | **8/15** | **0/5** |
+| B trained head | 7/15 | 1/5 |
+| kNN (ref) | 7/15 | 3/5 |
+
+## Verdict (honest)
+
+1. **On the labeled distribution, the trained head wins modestly** — f1 0.81 vs 0.76.
+   So yes, a trained classifier on the embeddings beats hand-tuned anchors *in-distribution*.
+2. **But it does NOT win where it matters** — on obfuscation (the adversarial test) the
+   head (7/15) ties/loses to the anchor (8/15), and the anchor keeps a cleaner benign
+   record (0 vs 1 FP). The hand-written anchor sentences generalize to evasion as well
+   as a head trained on 67 points.
+3. **The head overfits**: train acc = 1.00 on 67 points (768-dim). The 0.81 LOO f1 is
+   real but fragile — on a new distribution it will drift.
+4. **The real bottleneck is DATA, not method.** Neither approach can learn the rare
+   categories (doxxing=1, self_harm=3), which is exactly where `/v1/screen` missed in
+   the live device-test set. More labeled Thai data would lift a trained head past the
+   anchor decisively; tweaking the method on 67 messages will not.
+
+**Takeaway:** keep anchors as the zero-data default (precise, no false alarms, easy to
+extend), and treat a trained head as the upgrade path **once labeled data grows** — not
+a drop-in win today. A full end-to-end encoder fine-tune (WangchanBERTa/MiniLM) was not
+run because 67 messages would overfit it worse than the linear head; revisit when the
+dataset reaches a few hundred balanced examples per category.
