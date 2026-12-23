@@ -80,7 +80,38 @@ object Notifications {
         context.getSystemService(NotificationManager::class.java).notify(ID_CAPTURE_SUGGEST, n)
     }
 
-    /** Local notification to the parent. Opens the PIN-protected inbox. */
+    // Parent notifications are keyed by conversation (not alert id) so the two stages line up:
+    // the fast provisional alert and the later confirmed one share an id, so stage 2 updates
+    // stage 1 in place instead of stacking a second notification.
+    private fun parentNotifId(conversation: String) = ID_PARENT_BASE + (conversation.hashCode() and 0xFFFF)
+
+    /**
+     * Stage 1 of the two-stage parent notify: a FAST provisional alert fired straight from the
+     * on-device verdict (regex / embedding), with no network, so the parent hears within ~a second.
+     * Marked "กำลังยืนยัน" because the cloud has not confirmed yet; [showParentAlert] (stage 2)
+     * replaces it with the confirmed detail, or [cancelParentNotify] clears it if the cloud rules
+     * the conversation a false positive — which keeps unconfirmed scares from lingering.
+     */
+    fun showParentPreliminary(context: Context, conversation: String, riskLevel: Int, categories: List<String>) {
+        val intent = Intent(context, ParentInboxActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = PendingIntent.getActivity(
+            context, conversation.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val cats = if (categories.isEmpty()) "" else " (${categories.joinToString(", ")})"
+        val n = Notification.Builder(context, CH_PARENT)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("ChatGuard: พบสัญญาณเสี่ยงระดับ $riskLevel — กำลังยืนยัน")
+            .setContentText("$conversation$cats — แตะเพื่อดู")
+            .setContentIntent(pi)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(parentNotifId(conversation), n)
+    }
+
+    /** Stage 2: the confirmed parent alert. Replaces the stage-1 provisional one (same id). */
     fun showParentAlert(context: Context, alert: AlertRecord) {
         val intent = Intent(context, ParentInboxActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -96,6 +127,11 @@ object Notifications {
             .setAutoCancel(true)
             .build()
         context.getSystemService(NotificationManager::class.java)
-            .notify(ID_PARENT_BASE + (alert.id.hashCode() and 0xFFFF), n)
+            .notify(parentNotifId(alert.conversation), n)
+    }
+
+    /** Clears the stage-1 provisional parent alert when the cloud rules the conversation safe. */
+    fun cancelParentNotify(context: Context, conversation: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(parentNotifId(conversation))
     }
 }

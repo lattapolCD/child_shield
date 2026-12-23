@@ -47,6 +47,7 @@ class RiskCoordinator(
 
     fun submit(platform: String, conversation: String, lines: List<ChatLine>) {
         if (lines.isEmpty()) return
+        val startNs = System.nanoTime()   // latency clock for the fast (stage-1) on-device alert
         scope.launch {
             val me = prefs.childName
 
@@ -54,7 +55,7 @@ class RiskCoordinator(
             val local = PreFilter.scan(me, lines)
             var warned = false
             if (local.level >= 2) {
-                warnChild(conversation, local.level, local.categories, lines)
+                raiseOnDeviceAlert(conversation, local.level, local.categories, lines, startNs, "regex")
                 warned = true
             }
 
@@ -67,7 +68,7 @@ class RiskCoordinator(
                 try {
                     val verdict = ScreenApi().screen(me, platform, lines)
                     if (verdict.risky && !store.hasPreliminaryFor(conversation)) {
-                        warnChild(conversation, verdict.riskLevel, verdict.categories, lines)
+                        raiseOnDeviceAlert(conversation, verdict.riskLevel, verdict.categories, lines, startNs, "embedding")
                     }
                 } catch (e: Exception) {
                     // Offline or screener unreachable: the explicit cases are already covered by
@@ -78,8 +79,28 @@ class RiskCoordinator(
         }
     }
 
-    private fun warnChild(conversation: String, level: Int, categories: List<String>, lines: List<ChatLine>) {
+    /**
+     * Stage 1 of both notifies, straight from the on-device verdict with no network: warn the child
+     * AND send the parent a provisional alert ("กำลังยืนยัน"). The cloud worker (stage 2) then
+     * confirms or clears it. Logs the elapsed time from [submit] so the ~1s target is verifiable on
+     * a real device (`adb logcat -s ChatGuard`).
+     */
+    private fun raiseOnDeviceAlert(
+        conversation: String,
+        level: Int,
+        categories: List<String>,
+        lines: List<ChatLine>,
+        startNs: Long,
+        via: String,
+    ) {
         val alert = store.addPreliminaryAlert(conversation, level, categories, lines)
         Notifications.showChildWarning(appContext, alert.id, conversation, warningCountdownSec)
+        Notifications.showParentPreliminary(appContext, conversation, level, categories)
+        val ms = (System.nanoTime() - startNs) / 1_000_000.0
+        android.util.Log.i(
+            "ChatGuard",
+            "on-device alert via $via in ${"%.1f".format(ms)} ms (child + parent preliminary) — " +
+                "$conversation level=$level $categories",
+        )
     }
 }

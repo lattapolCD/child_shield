@@ -65,6 +65,9 @@ class CloudAnalyzeWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
                 }.onFailure { android.util.Log.w("ChatGuard", "event post failed: ${it.message}") }
             } else {
                 store.addToDigest(result)
+                // Cloud ruled it safe: clear the stage-1 provisional parent alert so an unconfirmed
+                // scare does not linger in the parent's notification shade.
+                Notifications.cancelParentNotify(applicationContext, conversation)
             }
             // The cloud result supersedes the on-device guess (confirmed or cleared as a false positive).
             store.removePreliminaryFor(conversation)
