@@ -5,24 +5,37 @@ import app.chatguard.Notifications
 import app.chatguard.data.ChatLine
 import app.chatguard.data.EvidenceStore
 import app.chatguard.data.Prefs
+import app.chatguard.data.ScreenApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Two-tier risk handling for a freshly captured conversation window:
+ * Two-SPEED, two-tier risk handling for a freshly captured conversation window. The child warning
+ * (the "interrupt") must fire as fast as possible and NEVER wait on the network; the parent alert
+ * can be slower, so it waits for the authoritative cloud result.
  *
- *  Tier 1 — [PreFilter] runs on-device, instantly, with no network. If it sees a clear red flag
- *           (level >= 2) it stores a preliminary alert and warns the child right away, so the
- *           child is protected even when offline or while the cloud call is still in flight.
+ *  Speed 1 — [PreFilter] keyword rules: on-device, instant (µs), offline. A clear red flag
+ *            (level >= 2) warns the child immediately. This is the lowest-latency path for the
+ *            obvious cases.
  *
- *  Tier 2 — [CloudAnalyzeWorker] is enqueued via WorkManager. It runs when the network is up,
- *           retries on failure, and is the authoritative result: it notifies the parent, upgrades
- *           or clears the preliminary alert, and adds low-risk conversations to the digest.
+ *  Speed 2 — [ScreenApi] embedding screener (tier 1b, on-device in the target architecture):
+ *            runs ONLY when Speed 1 did not already warn, to catch evasions / paraphrases the
+ *            regex misses (e.g. spaced-out "อย่า บอก แม่ นะ"). It fires the child warning directly,
+ *            without waiting for the queued cloud worker, so an evasive message still interrupts
+ *            within ~a second instead of whenever WorkManager next runs. Offline/unreachable just
+ *            falls through — Speed 1 has already covered the explicit cases.
+ *
+ *  Tier 2  — [CloudAnalyzeWorker] via WorkManager: authoritative. Runs when the network is up,
+ *            retries on failure, notifies the PARENT, and upgrades or clears the preliminary alert.
  *
  * The child warning gives a heads-up and a chance to block the sender first; the parent is alerted
- * only once the cloud confirms, which keeps false positives from the keyword tier out of their inbox.
+ * only once the cloud confirms, which keeps false positives from the fast tiers out of their inbox.
+ *
+ * Note: Speed 2 and the cloud worker both call the screener today; on-device that is a cheap
+ * forward pass, but it is a small duplication worth collapsing later (pass the Speed-2 verdict
+ * into the worker) if it ever matters.
  */
 class RiskCoordinator(
     private val appContext: Context,
@@ -35,15 +48,38 @@ class RiskCoordinator(
     fun submit(platform: String, conversation: String, lines: List<ChatLine>) {
         if (lines.isEmpty()) return
         scope.launch {
-            // Tier 1: instant, offline-capable.
-            val local = PreFilter.scan(prefs.childName, lines)
+            val me = prefs.childName
+
+            // Speed 1: keyword rules — instant, offline. Warns on obvious red flags right away.
+            val local = PreFilter.scan(me, lines)
+            var warned = false
             if (local.level >= 2) {
-                val alert = store.addPreliminaryAlert(conversation, local.level, local.categories, lines)
-                Notifications.showChildWarning(appContext, alert.id, conversation, warningCountdownSec)
+                warnChild(conversation, local.level, local.categories, lines)
+                warned = true
             }
 
-            // Tier 2: authoritative, queued + retried until the network is available.
+            // Tier 2: schedule the authoritative cloud result now (non-blocking — just enqueues).
             CloudAnalyzeWorker.enqueue(appContext, platform, conversation, lines)
+
+            // Speed 2: on-device embedding screener catches what the regex missed and fires the
+            // warning fast, without waiting for the queued worker. Skip when Speed 1 already warned.
+            if (!warned) {
+                try {
+                    val verdict = ScreenApi().screen(me, platform, lines)
+                    if (verdict.risky && !store.hasPreliminaryFor(conversation)) {
+                        warnChild(conversation, verdict.riskLevel, verdict.categories, lines)
+                    }
+                } catch (e: Exception) {
+                    // Offline or screener unreachable: the explicit cases are already covered by
+                    // Speed 1, and the cloud worker will still run when the network returns.
+                    android.util.Log.d("ChatGuard", "speed-2 screen skipped: ${e.message}")
+                }
+            }
         }
+    }
+
+    private fun warnChild(conversation: String, level: Int, categories: List<String>, lines: List<ChatLine>) {
+        val alert = store.addPreliminaryAlert(conversation, level, categories, lines)
+        Notifications.showChildWarning(appContext, alert.id, conversation, warningCountdownSec)
     }
 }
