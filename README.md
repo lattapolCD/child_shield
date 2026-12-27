@@ -21,6 +21,10 @@ fails or is refused, the endpoint falls back to the keyword rules and returns `d
   - `tesseract` (default): on-device OCR with tesseract.js — works offline and free (`TESSERACT_LANGS` default `tha+eng`;
     first call downloads the language data, or set `TESSERACT_LANG_PATH` to a local folder for fully offline use)
   - `claude`: Claude vision — best for Thai in images, needs credentials and costs per call
+  - `qwen-vl`: local Qwen-VL (`ollama pull qwen3-vl:4b-instruct`) reads **and** judges the image in one call;
+    falls back to tesseract on error. Model via `OLLAMA_VISION_MODEL`. Use the `-instruct` tag: the default
+    `qwen3-vl:4b` tag is a thinking model that ignores `think:false` and returns empty content.
+  - `qwen-vl-read`: local Qwen-VL only transcribes; the text `CLASSIFIER` (e.g. `qwen` = chatguard-qwen) judges
   - Example: `curl localhost:8787/v1/analyze-image -F image=@chat.png -F me=mint_01 -F platform=Roblox`
 - `src/services/heuristic.ts` keyword rules (Thai + English), `src/services/classifier.ts` Claude structured output
 - `src/services/local.ts` local Qwen (Ollama) classifier — no credits; fine-tune it via [training/](training/README.md)

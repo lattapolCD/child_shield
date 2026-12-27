@@ -8,6 +8,7 @@ import {
   riskLevel,
   ScreenRequest,
   type ChatMessage,
+  type Classification,
   type Classifier,
 } from "./domain.js";
 import { HELP_CHANNELS, LEGAL_DISCLAIMER, lawsFor } from "./legal.js";
@@ -15,6 +16,7 @@ import type { EmbeddingScreener } from "./services/embedding.js";
 import { EventStore, SafetyEvent } from "./services/events.js";
 import { HeuristicClassifier } from "./services/heuristic.js";
 import type { VisionTranscriber } from "./services/vision.js";
+import type { VisionClassifier } from "./services/vision-local.js";
 import { UI_HTML } from "./ui.js";
 
 /** SHA-256 over the exact messages analyzed, so a saved copy can later be shown to be unchanged. */
@@ -33,6 +35,8 @@ export function createApp(deps: {
   classifier: Classifier;
   fallback?: Classifier;
   transcriber?: VisionTranscriber;
+  /** One-step image analysis (VLM). Tried first for /v1/analyze-image; transcriber is the fallback. */
+  vision?: VisionClassifier;
   screener?: EmbeddingScreener;
   events?: EventStore;
 }) {
@@ -41,11 +45,20 @@ export function createApp(deps: {
   const app = new Hono();
 
   /** Shared pipeline: classify (with fallback), then build the full response body. */
-  async function respond(c: Context, messages: ChatMessage[], ctx: { me?: string; platform?: string }, extra: object = {}) {
-    let used = deps.classifier;
+  async function respond(
+    c: Context,
+    messages: ChatMessage[],
+    ctx: { me?: string; platform?: string },
+    extra: object = {},
+    precomputed?: { analysis: Classification; used: string },
+  ) {
+    let used: { name: string } = deps.classifier;
     let degraded = false;
-    let analysis;
-    try {
+    let analysis: Classification;
+    if (precomputed) {
+      analysis = precomputed.analysis;
+      used = { name: precomputed.used };
+    } else try {
       analysis = await deps.classifier.classify(messages, ctx);
     } catch (err) {
       // Never fail the user: fall back to the offline rules. Log the error, never the chat text.
@@ -77,7 +90,8 @@ export function createApp(deps: {
     c.json({
       ok: true,
       classifier: deps.classifier.name,
-      imageAnalysis: Boolean(deps.transcriber),
+      imageAnalysis: Boolean(deps.vision || deps.transcriber),
+      vision: deps.vision?.name ?? null,
       screener: deps.screener?.name ?? null,
     }),
   );
@@ -108,8 +122,8 @@ export function createApp(deps: {
     "/v1/analyze-image",
     bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: "image too large (max 8MB)" }, 413) }),
     async (c) => {
-      if (!deps.transcriber) {
-        return c.json({ error: "image analysis needs Claude credentials; run the server without USE_LLM=0" }, 501);
+      if (!deps.vision && !deps.transcriber) {
+        return c.json({ error: "image analysis is off; set IMAGE_OCR (tesseract, claude or qwen-vl)" }, 501);
       }
       let form: FormData;
       try {
@@ -126,9 +140,25 @@ export function createApp(deps: {
       const me = (form.get("me") as string) || undefined;
       const platform = (form.get("platform") as string) || undefined;
 
+      // One step: the vision model reads the screenshot and judges it in a single call.
+      if (deps.vision) {
+        const t0 = Date.now();
+        try {
+          const { messages, analysis } = await deps.vision.analyzeImage(base64, file.type, { me, platform });
+          if (messages.length === 0) return c.json({ error: "no chat text found in the image" }, 422);
+          return respond(c, messages, { me, platform }, { source: "image", latencyMs: Date.now() - t0 }, {
+            analysis,
+            used: deps.vision.name,
+          });
+        } catch (err) {
+          console.error(`[analyze-image] ${deps.vision.name} failed:`, (err as Error).message);
+          if (!deps.transcriber) return c.json({ error: "could not analyze the image" }, 502);
+        }
+      }
+
       let messages: ChatMessage[];
       try {
-        messages = await deps.transcriber.transcribe(base64, file.type);
+        messages = await deps.transcriber!.transcribe(base64, file.type);
       } catch (err) {
         console.error(`[analyze-image] transcription failed:`, (err as Error).message);
         return c.json({ error: "could not read the image" }, 502);

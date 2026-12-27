@@ -1,6 +1,7 @@
 // Offline checks: no API key or network needed.
 import assert from "node:assert/strict";
 import { createApp } from "../src/app.js";
+import { LocalVisionClassifier } from "../src/services/vision-local.js";
 import { parseRawChat, type Classifier } from "../src/domain.js";
 import { HeuristicClassifier } from "../src/services/heuristic.js";
 import { LocalClassifier } from "../src/services/local.js";
@@ -143,6 +144,59 @@ await check("/v1/analyze-image rejects a missing file and an unsupported type", 
   assert.equal((await imageApp.request("/v1/analyze-image", { method: "POST", body: new FormData() })).status, 400);
   const bad = await imageApp.request("/v1/analyze-image", { method: "POST", body: imageForm("application/pdf") });
   assert.equal(bad.status, 415);
+});
+
+// --- One-step vision (Qwen-VL via Ollama), stubbed HTTP ---
+function visionStub(output: unknown, status = 200): typeof fetch {
+  return (async () =>
+    new Response(JSON.stringify({ message: { content: JSON.stringify(output) } }), { status })) as unknown as typeof fetch;
+}
+const VISION_OUT = {
+  messages: [
+    { sender: "mint_01", text: "gg" },
+    { sender: "x", text: "  " },
+    { sender: "stranger", text: "ส่งรูปมาดิ ไม่ต้องบอกพ่อแม่" },
+  ],
+  isHarassment: true,
+  severity: "high",
+  categories: ["grooming"],
+  findings: [{ category: "grooming", messageIndex: 2, quote: "ไม่ต้องบอกพ่อแม่", reason: "ขอให้ปิดบังผู้ปกครอง" }],
+  summary: "พบสัญญาณ grooming",
+  advice: ["บอกผู้ใหญ่ที่ไว้ใจ"],
+  urgent: true,
+};
+
+await check("LocalVisionClassifier returns transcript + verdict and remaps finding indexes", async () => {
+  const v = new LocalVisionClassifier({ fetchImpl: visionStub(VISION_OUT) });
+  const { messages, analysis } = await v.analyzeImage("AAA", "image/png", {});
+  assert.equal(messages.length, 2); // empty line dropped
+  assert.equal(analysis.findings[0]!.messageIndex, 1); // 2 -> 1
+  assert.equal(messages[1]!.sender, "stranger");
+});
+
+await check("/v1/analyze-image uses the vision model in one step", async () => {
+  const vApp = createApp({
+    classifier: new HeuristicClassifier(),
+    vision: new LocalVisionClassifier({ fetchImpl: visionStub(VISION_OUT) }),
+  });
+  const res = await vApp.request("/v1/analyze-image", { method: "POST", body: imageForm("image/png") });
+  const d = (await res.json()) as any;
+  assert.equal(res.status, 200);
+  assert.equal(d.classifier, "vision:qwen3-vl:4b-instruct");
+  assert.equal(d.riskLevel, 3);
+  assert.equal(d.source, "image");
+});
+
+await check("/v1/analyze-image falls back to the transcriber when the vision model fails", async () => {
+  const vApp = createApp({
+    classifier: new HeuristicClassifier(),
+    transcriber: stubTranscriber,
+    vision: new LocalVisionClassifier({ fetchImpl: visionStub({}, 500) }),
+  });
+  const res = await vApp.request("/v1/analyze-image", { method: "POST", body: imageForm("image/png") });
+  const d = (await res.json()) as any;
+  assert.equal(res.status, 200);
+  assert.notEqual(d.classifier, "vision:qwen3-vl:4b-instruct");
 });
 
 // --- LocalClassifier (Qwen via Ollama) with a stubbed HTTP call, no Ollama needed ---
