@@ -54,6 +54,19 @@ app/src/main/java/app/chatguard/
 4. ถ้าเจอความเสี่ยง 2–3 จะเด้งหน้าเตือน 5 วิ แล้วเข้า "กล่องแจ้งเตือนผู้ปกครอง"
 5. ปรับได้ถ้า OCR ไม่ตรง: ช่วงเวลา (`INTERVAL_MS`) และบริเวณ crop (`cropChatArea`) ใน `ScreenCaptureService.kt`
 
+## ทดลอง VISION_MODE (ส่งภาพให้ Qwen-VL บน backend อ่านแทน OCR)
+branch `experiment/vision-qwen-vl` เปิด `VISION_MODE` เป็นค่าเริ่มต้น: ทุก 6 วิ ครอปกล่องแชท → เช็กว่าภาพเปลี่ยนไหม
+(`FrameDiff`) → ถ้าเปลี่ยนส่ง JPEG ไป `/v1/analyze-image` → เตือนเด็ก + แจ้งผู้ปกครองตามผล (`VisionCoordinator`)
+**โหมดนี้ส่งภาพออกนอกเครื่อง** ใช้ทดลองเท่านั้น ปิดด้วย `-Pchatguard.vision=false`
+
+1. Mac: `ollama pull qwen3-vl:4b-instruct` แล้วรัน backend
+   `IMAGE_OCR=qwen-vl-read CLASSIFIER=qwen npx tsx src/server.ts` (หรือ `IMAGE_OCR=qwen-vl`)
+2. ต่อมือถือด้วย USB (เปิด USB debugging) แล้ว `adb reverse tcp:8787 tcp:8787`
+3. build + ติดตั้ง: `./gradlew :app:installDebug -Pchatguard.baseUrl=http://127.0.0.1:8787`
+4. เปิดแอป → "เปิดการอ่านแชทในเกม (แคปจอ)" → เล่นเกม
+5. ดูผล/เวลา: `adb logcat -s ChatGuard` (บรรทัด `vision ... in N ms`) — บน Mac ใช้ราว 40–80 วิต่อภาพ
+   ระหว่างรอ ภาพใหม่จะแทนภาพเก่า ส่งทีละภาพ
+
 > ข้อจำกัด OCR: ตัวอักษรเล็ก/โปร่ง อ่านพลาดได้ ตำแหน่งกล่องแชทต่างกันตามเกม/จอ อาจต้องจูน crop
 > และการแคปจอกินแบตเตอรี่ ควรให้ผู้ใช้เปิดเฉพาะตอนเล่นเกม
 

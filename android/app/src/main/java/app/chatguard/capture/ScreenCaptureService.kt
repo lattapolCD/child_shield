@@ -17,9 +17,12 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import app.chatguard.BuildConfig
 import app.chatguard.Notifications
 import app.chatguard.data.ChatLine
 import app.chatguard.risk.RiskCoordinator
+import app.chatguard.risk.VisionCoordinator
+import java.io.ByteArrayOutputStream
 
 /**
  * Foreground service that captures the screen while the child plays and OCRs the chat area,
@@ -43,6 +46,8 @@ class ScreenCaptureService : Service() {
     private val ocr by lazy { OcrEngine(applicationContext) }
     private val parser = ChatTextParser()
     private val coordinator by lazy { RiskCoordinator(applicationContext) }
+    private val vision by lazy { VisionCoordinator(applicationContext) }
+    private val diff = FrameDiff()
     private val window = ArrayDeque<ChatLine>() // rolling context sent to the backend
 
     private var width = 0
@@ -97,7 +102,8 @@ class ScreenCaptureService : Service() {
             imageReader!!.surface, null, handler,
         )
 
-        ocr.ensureReady() // copies traineddata; no-op if already done
+        // VISION_MODE: the backend vision model reads the image, so Tesseract is not needed.
+        if (!BuildConfig.VISION_MODE) ocr.ensureReady() // copies traineddata; no-op if already done
         handler.postDelayed(tick, INTERVAL_MS)
         running = true
         return START_STICKY
@@ -110,6 +116,13 @@ class ScreenCaptureService : Service() {
         try {
             val bitmap = imageToBitmap(image) ?: return
             val chat = cropChatArea(bitmap)
+            if (BuildConfig.VISION_MODE) {
+                // Change detection: skip frames where the chat box looks the same as last time,
+                // so an idle chat costs nothing.
+                if (!diff.changed(chat)) return
+                vision.submit(platform, "$platform · แชทในเกม", toJpeg(chat))
+                return
+            }
             val text = ocr.recognize(chat) ?: return // OCR models not bundled yet
             val lines = parser.newLines(text)
             if (lines.isEmpty()) return
@@ -131,6 +144,17 @@ class ScreenCaptureService : Service() {
         val bmp = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
         bmp.copyPixelsFromBuffer(plane.buffer)
         return if (rowPadding == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, width, height)
+    }
+
+    /** JPEG of the chat crop, scaled to at most [VISION_MAX_WIDTH] px wide to keep uploads small. */
+    private fun toJpeg(chat: Bitmap): ByteArray {
+        val scaled = if (chat.width <= VISION_MAX_WIDTH) chat else Bitmap.createScaledBitmap(
+            chat, VISION_MAX_WIDTH, (chat.height * VISION_MAX_WIDTH.toFloat() / chat.width).toInt().coerceAtLeast(1), true,
+        )
+        return ByteArrayOutputStream().use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            out.toByteArray()
+        }
     }
 
     /** Chat usually sits in the lower-left. Cropping cuts OCR cost and noise from the game HUD. */
@@ -178,6 +202,7 @@ class ScreenCaptureService : Service() {
         private const val FG_ID = 3001
         private const val INTERVAL_MS = 6000L
         private const val WINDOW = 12
+        private const val VISION_MAX_WIDTH = 1024
 
         /** True while a capture session is live, so GameWatchService doesn't re-prompt. */
         @Volatile

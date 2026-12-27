@@ -16,7 +16,16 @@ android {
 
         // Backend base URL. 10.0.2.2 is the host machine as seen from the Android emulator.
         // Override per build type or with a real HTTPS URL before shipping.
-        buildConfigField("String", "ANALYZE_BASE_URL", "\"http://10.0.2.2:8787\"")
+        // On a real phone over USB: `adb reverse tcp:8787 tcp:8787` and build with
+        // -Pchatguard.baseUrl=http://127.0.0.1:8787 (or set it in gradle.properties).
+        val baseUrl = (project.findProperty("chatguard.baseUrl") as String?) ?: "http://10.0.2.2:8787"
+        buildConfigField("String", "ANALYZE_BASE_URL", "\"$baseUrl\"")
+
+        // VISION_MODE (experiment): send the chat-area screenshot to /v1/analyze-image so the
+        // backend vision model (Qwen-VL) reads + judges it, instead of on-device Tesseract OCR.
+        // NOTE: the image leaves the device. Toggle with -Pchatguard.vision=false.
+        val vision = (project.findProperty("chatguard.vision") as String?)?.toBoolean() ?: true
+        buildConfigField("boolean", "VISION_MODE", vision.toString())
     }
 
     buildTypes {
