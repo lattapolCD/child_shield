@@ -52,16 +52,23 @@ class ScreenCaptureService : Service() {
 
     private var width = 0
     private var height = 0
+    private var profile: DeviceProfile? = null
+    /** Reused every frame: allocating full-screen bitmaps at 2-4 fps thrashes GC on low-end phones. */
+    private var frameBitmap: Bitmap? = null
     private var platform = "เกม"
     @Volatile private var busy = false
 
     private val tick = object : Runnable {
         override fun run() {
             // Fixed rate: subtract the time spent so OCR does not stretch the capture period.
+            // On slow / hot phones DeviceProfile stretches the delay so the game keeps the CPU.
             val t0 = android.os.SystemClock.uptimeMillis()
             captureOnce()
-            val interval = if (BuildConfig.VISION_MODE) FAST_INTERVAL_MS else INTERVAL_MS
-            handler.postDelayed(this, (interval - (android.os.SystemClock.uptimeMillis() - t0)).coerceAtLeast(0))
+            val elapsed = android.os.SystemClock.uptimeMillis() - t0
+            val p = profile
+            val delay = if (BuildConfig.VISION_MODE && p != null) p.nextDelayMs(applicationContext, elapsed)
+                else (INTERVAL_MS - elapsed).coerceAtLeast(0)
+            handler.postDelayed(this, delay)
         }
     }
 
@@ -88,8 +95,15 @@ class ScreenCaptureService : Service() {
         }
 
         val metrics = resources.displayMetrics
-        width = metrics.widthPixels
-        height = metrics.heightPixels
+        val p = DeviceProfile.detect(applicationContext, metrics.widthPixels)
+        profile = p
+        android.util.Log.i("ChatGuard", "capture start: $p screen=${metrics.widthPixels}x${metrics.heightPixels}")
+        // Capture at reduced resolution on weaker phones: less to copy, crop and OCR per frame.
+        // Only VISION_MODE scales; the legacy 6 s path keeps full resolution.
+        val scale = if (BuildConfig.VISION_MODE) p.captureScale else 1f
+        width = (metrics.widthPixels * scale).toInt().coerceAtLeast(1)
+        height = (metrics.heightPixels * scale).toInt().coerceAtLeast(1)
+        val dpi = (metrics.densityDpi * scale).toInt().coerceAtLeast(1)
 
         val proj = projectionManager.getMediaProjection(resultCode, data) ?: run { stopSelf(); return START_NOT_STICKY }
         // Required on Android 14+ before creating a VirtualDisplay.
@@ -100,7 +114,7 @@ class ScreenCaptureService : Service() {
 
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         virtualDisplay = proj.createVirtualDisplay(
-            "chatguard-capture", width, height, metrics.densityDpi,
+            "chatguard-capture", width, height, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader!!.surface, null, handler,
         )
@@ -160,9 +174,14 @@ class ScreenCaptureService : Service() {
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
         val rowPadding = rowStride - pixelStride * width
-        val bmp = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
+        val paddedW = width + rowPadding / pixelStride
+        val bmp = frameBitmap?.takeIf { it.width == paddedW && it.height == height }
+            ?: Bitmap.createBitmap(paddedW, height, Bitmap.Config.ARGB_8888).also { frameBitmap?.recycle(); frameBitmap = it }
+        plane.buffer.rewind()
         bmp.copyPixelsFromBuffer(plane.buffer)
-        return if (rowPadding == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, width, height)
+        // Row padding sits on the right edge, outside the chat crop (cropChatArea uses width, not
+        // bmp.width), so no full-size unpadded copy is needed.
+        return bmp
     }
 
     /** JPEG of the chat crop, scaled to at most [VISION_MAX_WIDTH] px wide to keep uploads small. */
@@ -178,8 +197,9 @@ class ScreenCaptureService : Service() {
 
     /** Chat usually sits in the lower-left. Cropping cuts OCR cost and noise from the game HUD. */
     private fun cropChatArea(full: Bitmap): Bitmap {
+        // Use the real capture width, not full.width: the reused frame bitmap may carry row padding.
         val top = (full.height * 0.52f).toInt()
-        val w = (full.width * 0.72f).toInt().coerceAtLeast(1)
+        val w = (width * 0.72f).toInt().coerceAtLeast(1)
         val h = (full.height - top).coerceAtLeast(1)
         return Bitmap.createBitmap(full, 0, top, w.coerceAtMost(full.width), h)
     }
@@ -220,8 +240,6 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "app.chatguard.STOP_CAPTURE"
         private const val FG_ID = 3001
         private const val INTERVAL_MS = 6000L
-        /** VISION_MODE capture period. Worst-case latency ≈ this + OCR time, so keep it small. */
-        private const val FAST_INTERVAL_MS = 250L
         private const val WINDOW = 12
         private const val VISION_MAX_WIDTH = 1024
 

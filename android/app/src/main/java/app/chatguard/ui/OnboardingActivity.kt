@@ -1,6 +1,11 @@
 package app.chatguard.ui
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
@@ -18,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import app.chatguard.BuildConfig
 import app.chatguard.data.Prefs
 
 /**
@@ -107,8 +113,32 @@ class OnboardingActivity : AppCompatActivity() {
         }
         root.addView(accessBtn, lp())
 
-        root.addView(label("อ่านแชทในเกม (Roblox ฯลฯ) — ต้องใช้การแคปหน้าจอ เพราะเกมวาดข้อความเอง " +
-            "ไม่ส่งออกมาเป็นการแจ้งเตือน ระบบจะอ่านตัวอักษรบนจอด้วย OCR บนเครื่อง ไม่ส่งภาพออกไปไหน", 13f))
+        // Android 14+: full-screen intents are no longer granted by default to non-call/alarm apps.
+        // Without it the child warning shows only as a heads-up banner, so let the parent enable it.
+        if (Build.VERSION.SDK_INT >= 34 &&
+            !getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+        ) {
+            root.addView(Button(this).apply {
+                text = "เปิดสิทธิ์หน้าเตือนเต็มจอ (Android 14+)"
+                setOnClickListener {
+                    startActivity(
+                        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                            .setData(Uri.parse("package:$packageName")),
+                    )
+                }
+            }, lp())
+        }
+
+        // The consent text must match what the build actually does with the screen image.
+        val captureNote = if (BuildConfig.VISION_MODE) {
+            "อ่านแชทในเกม (Roblox ฯลฯ) — ต้องใช้การแคปหน้าจอ เพราะเกมวาดข้อความเอง " +
+                "ไม่ส่งออกมาเป็นการแจ้งเตือน ระบบอ่านตัวอักษรบนจอด้วย OCR บนเครื่องก่อน และ " +
+                "(รุ่นทดลอง) ส่งภาพเฉพาะกล่องแชทไปให้เซิร์ฟเวอร์ตรวจซ้ำ"
+        } else {
+            "อ่านแชทในเกม (Roblox ฯลฯ) — ต้องใช้การแคปหน้าจอ เพราะเกมวาดข้อความเอง " +
+                "ไม่ส่งออกมาเป็นการแจ้งเตือน ระบบจะอ่านตัวอักษรบนจอด้วย OCR บนเครื่อง ไม่ส่งภาพออกไปไหน"
+        }
+        root.addView(label(captureNote, 13f))
         val gameOnBtn = Button(this).apply {
             text = "เปิดการอ่านแชทในเกม (แคปจอ)"
             setOnClickListener {
@@ -134,7 +164,22 @@ class OnboardingActivity : AppCompatActivity() {
         root.addView(inboxBtn, lp())
 
         setContentView(ScrollView(this).apply { addView(root) })
+
+        // Android 13+: notifications are off until the user allows them; without this neither the
+        // child warning nor the parent alert would appear.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
+
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                Toast.makeText(this, "ต้องอนุญาตการแจ้งเตือน ไม่อย่างนั้นจะไม่มีการเตือนเด็กและผู้ปกครอง", Toast.LENGTH_LONG).show()
+            }
+        }
 
     private fun lp() = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 24 }
 }
