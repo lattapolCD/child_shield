@@ -11,9 +11,11 @@ import android.os.PowerManager
  * at run time from the measured OCR time and the thermal state (Android 10+).
  *
  * Tiers (by total RAM, or ActivityManager.isLowRamDevice):
- *   LOW  (< 4 GB or low-RAM flag or <= 4 cores): capture at ~0.5x, every 500 ms
- *   MID  (4-6 GB):                               capture at ~0.75x, every 333 ms
- *   HIGH (> 6 GB):                               capture at 1x, every 250 ms
+ *   LOW  (< 4 GB or low-RAM flag or <= 4 cores): capture at ~0.5x, CPU duty cap 40%
+ *   MID  (4-6 GB):                               capture at ~0.75x, CPU duty cap 60%
+ *   HIGH (> 6 GB):                               capture at 1x, CPU duty cap 80%
+ * All tiers poll every 250 ms: a poll is only grab + text-profile diff (a few ms); the expensive
+ * OCR runs only when new text appears, and only on that band, so the duty cap rarely kicks in.
  */
 class DeviceProfile private constructor(
     val tier: Tier,
@@ -68,8 +70,8 @@ class DeviceProfile private constructor(
             val wanted = when (tier) { Tier.LOW -> 0.5f; Tier.MID -> 0.75f; Tier.HIGH -> 1f }
             val minScale = (MIN_CAPTURE_WIDTH.toFloat() / screenWidth).coerceAtMost(1f)
             return when (tier) {
-                Tier.LOW -> DeviceProfile(tier, maxOf(wanted, minScale), 500L, 0.4f)
-                Tier.MID -> DeviceProfile(tier, maxOf(wanted, minScale), 333L, 0.6f)
+                Tier.LOW -> DeviceProfile(tier, maxOf(wanted, minScale), 250L, 0.4f)
+                Tier.MID -> DeviceProfile(tier, maxOf(wanted, minScale), 250L, 0.6f)
                 Tier.HIGH -> DeviceProfile(tier, maxOf(wanted, minScale), 250L, 0.8f)
             }
         }

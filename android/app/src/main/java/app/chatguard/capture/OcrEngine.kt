@@ -34,10 +34,15 @@ class OcrEngine(private val context: Context) {
         return true
     }
 
-    /** Returns recognized text, or null if OCR is not ready. Safe to call off the main thread. */
+    /**
+     * Returns recognized text, or null if OCR is not ready. Safe to call off the main thread.
+     * [singleBlock] skips Tesseract's page-layout analysis (PSM 6): faster, and right for a small
+     * band of chat lines.
+     */
     @Synchronized
-    fun recognize(bitmap: Bitmap): String? {
+    fun recognize(bitmap: Bitmap, singleBlock: Boolean = false): String? {
         val api = tess ?: return null
+        api.pageSegMode = if (singleBlock) TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK else TessBaseAPI.PageSegMode.PSM_AUTO
         return try {
             api.setImage(bitmap)
             api.getUTF8Text()?.trim()

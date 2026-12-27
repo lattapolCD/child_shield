@@ -48,6 +48,7 @@ class ScreenCaptureService : Service() {
     private val coordinator by lazy { RiskCoordinator(applicationContext) }
     private val vision by lazy { VisionCoordinator(applicationContext) }
     private val diff = FrameDiff()
+    private val textBand = TextBand()
     private val window = ArrayDeque<ChatLine>() // rolling context sent to the backend
 
     private var width = 0
@@ -136,12 +137,24 @@ class ScreenCaptureService : Service() {
             if (BuildConfig.VISION_MODE) {
                 // Change detection: skip frames where the chat box looks the same as last time,
                 // so an idle chat costs nothing.
-                if (!diff.changed(chat)) return
                 val conversation = "$platform · แชทในเกม"
                 // Tier 1 (target < 1000 ms): on-device OCR + keyword rules, no network. Warns the
-                // child and sends the parent a provisional alert right away.
-                val text = ocr.recognize(chat)
-                android.util.Log.d("ChatGuard", "tier1 ocr+scan frame age ${(System.nanoTime() - captureNs) / 1_000_000} ms")
+                // child and sends the parent a provisional alert right away. OCR reads only the
+                // band with NEW text (see TextBand), which is what makes it fast on low-end phones.
+                val band = textBand.detect(chat)
+                val text = if (band == null) null else {
+                    val sub = if (band.top == 0 && band.bottom >= chat.height) chat
+                        else Bitmap.createBitmap(chat, 0, band.top, chat.width, (band.bottom - band.top).coerceAtLeast(1))
+                    ocr.recognize(sub, singleBlock = true).also {
+                        android.util.Log.d(
+                            "ChatGuard",
+                            "tier1 ocr band ${band.bottom - band.top}/${chat.height}px (${band.reason}) " +
+                                "frame age ${(System.nanoTime() - captureNs) / 1_000_000} ms",
+                        )
+                    }
+                }
+                // Debug builds only: the raw OCR text, to tune OCR/regex. Never in release (chat content).
+                if (BuildConfig.DEBUG && text != null) android.util.Log.v("ChatGuardOcr", text.replace('\n', '⏎'))
                 if (text != null) {
                     val lines = parser.newLines(text)
                     if (lines.isNotEmpty()) {
@@ -152,8 +165,9 @@ class ScreenCaptureService : Service() {
                     }
                 }
                 // Tier 2 (seconds): the backend vision model reads the same frame, catches what
-                // OCR/regex missed, and confirms or clears the tier-1 alert.
-                vision.submit(platform, conversation, toJpeg(chat), captureNs)
+                // OCR/regex missed (incl. emoji/stickers that are not bright text), and confirms
+                // or clears the tier-1 alert. Any visual change counts here, not just text.
+                if (diff.changed(chat)) vision.submit(platform, conversation, toJpeg(chat), captureNs)
                 return
             }
             val text = ocr.recognize(chat) ?: return // OCR models not bundled yet

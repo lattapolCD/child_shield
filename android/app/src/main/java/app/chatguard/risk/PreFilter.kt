@@ -23,6 +23,28 @@ object PreFilter {
 
     private val IC = setOf(RegexOption.IGNORE_CASE)
 
+    /**
+     * Folds Thai characters Tesseract commonly confuses, applied to BOTH the text and the patterns:
+     * ี/ึ/ื → ี (seen: "กระทืบ" read as "กระทีบ"/"กระทึบ"), "ํา" → "ำ" (seen: "ช้า" → "ชํา"), and
+     * tone/diacritic marks ่ ้ ๊ ๋ ็ ์ dropped (often lost or swapped by OCR). Folding the patterns
+     * the same way keeps the rules readable in their normal spelling.
+     */
+    fun fold(s: String): String {
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c == '\u0E4D' && i + 1 < s.length && s[i + 1] == '\u0E32' -> { sb.append('\u0E33'); i++ } // ํา → ำ
+                c == '\u0E36' || c == '\u0E37' -> sb.append('\u0E35') // ึ ื → ี
+                c in '\u0E47'..'\u0E4C' -> Unit // ็ ่ ้ ๊ ๋ ์
+                else -> sb.append(c)
+            }
+            i++
+        }
+        return sb.toString()
+    }
+
     private val RULES = listOf(
         Rule("threat_violence", 3, true, Regex(
             "(จะ|ไป)?(ฆ่า|ยิง|แทง|กระทืบ|ตบ|ซ้อม|เอาให้ตาย|ดักรอ|ดักตี)\\s*(มึง|เธอ|แก|นาย|ให้ตาย|ถึงบ้าน)|i('ll| will) (kill|hurt|find) you|kys\\b", IC)),
@@ -43,6 +65,9 @@ object PreFilter {
     )
 
     /** @param me the child's own display name; their own messages are not treated as harassment. */
+    /** RULES with patterns folded like the OCR text (see [fold]). */
+    private val FOLDED by lazy { RULES.map { it.copy(re = Regex(fold(it.re.pattern), it.re.options)) } }
+
     fun scan(me: String, lines: List<ChatLine>): LocalRisk {
         var level = 0
         var urgent = false
@@ -52,8 +77,9 @@ object PreFilter {
 
         for (l in lines) {
             if (me.isNotBlank() && l.sender == me) continue
-            for (r in RULES) {
-                val m = r.re.find(l.text) ?: continue
+            val text = fold(l.text)
+            for (r in FOLDED) {
+                val m = r.re.find(text) ?: continue
                 cats += r.category
                 if (r.level > level) level = r.level
                 if (r.urgent) urgent = true

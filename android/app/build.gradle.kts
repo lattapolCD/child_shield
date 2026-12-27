@@ -53,4 +53,7 @@ dependencies {
     // On-device OCR. Tesseract supports Thai script (ML Kit's text recognition does not),
     // and runs fully offline so screenshots never leave the device.
     implementation("com.github.adaptech-cz.Tesseract4Android:tesseract4android:4.8.0")
+
+    // JVM unit tests for pure-Kotlin logic (PreFilter rules / OCR folding).
+    testImplementation("junit:junit:4.13.2")
 }
