@@ -57,8 +57,11 @@ class ScreenCaptureService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            // Fixed rate: subtract the time spent so OCR does not stretch the capture period.
+            val t0 = android.os.SystemClock.uptimeMillis()
             captureOnce()
-            handler.postDelayed(this, INTERVAL_MS)
+            val interval = if (BuildConfig.VISION_MODE) FAST_INTERVAL_MS else INTERVAL_MS
+            handler.postDelayed(this, (interval - (android.os.SystemClock.uptimeMillis() - t0)).coerceAtLeast(0))
         }
     }
 
@@ -102,9 +105,8 @@ class ScreenCaptureService : Service() {
             imageReader!!.surface, null, handler,
         )
 
-        // VISION_MODE: the backend vision model reads the image, so Tesseract is not needed.
-        if (!BuildConfig.VISION_MODE) ocr.ensureReady() // copies traineddata; no-op if already done
-        handler.postDelayed(tick, INTERVAL_MS)
+        ocr.ensureReady() // copies traineddata; no-op if already done (VISION_MODE uses it for tier 1)
+        handler.post(tick)
         running = true
         return START_STICKY
     }
@@ -112,6 +114,7 @@ class ScreenCaptureService : Service() {
     private fun captureOnce() {
         if (busy) return
         val image = imageReader?.acquireLatestImage() ?: return
+        val captureNs = System.nanoTime() // latency clock: frame grabbed -> alert shown
         busy = true
         try {
             val bitmap = imageToBitmap(image) ?: return
@@ -120,7 +123,23 @@ class ScreenCaptureService : Service() {
                 // Change detection: skip frames where the chat box looks the same as last time,
                 // so an idle chat costs nothing.
                 if (!diff.changed(chat)) return
-                vision.submit(platform, "$platform · แชทในเกม", toJpeg(chat))
+                val conversation = "$platform · แชทในเกม"
+                // Tier 1 (target < 1000 ms): on-device OCR + keyword rules, no network. Warns the
+                // child and sends the parent a provisional alert right away.
+                val text = ocr.recognize(chat)
+                android.util.Log.d("ChatGuard", "tier1 ocr+scan frame age ${(System.nanoTime() - captureNs) / 1_000_000} ms")
+                if (text != null) {
+                    val lines = parser.newLines(text)
+                    if (lines.isNotEmpty()) {
+                        for (l in lines) { window.addLast(l); while (window.size > WINDOW) window.removeFirst() }
+                        if (coordinator.fastScan(conversation, window.toList(), captureNs)) {
+                            vision.markPreliminary(captureNs)
+                        }
+                    }
+                }
+                // Tier 2 (seconds): the backend vision model reads the same frame, catches what
+                // OCR/regex missed, and confirms or clears the tier-1 alert.
+                vision.submit(platform, conversation, toJpeg(chat), captureNs)
                 return
             }
             val text = ocr.recognize(chat) ?: return // OCR models not bundled yet
@@ -201,6 +220,8 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "app.chatguard.STOP_CAPTURE"
         private const val FG_ID = 3001
         private const val INTERVAL_MS = 6000L
+        /** VISION_MODE capture period. Worst-case latency ≈ this + OCR time, so keep it small. */
+        private const val FAST_INTERVAL_MS = 250L
         private const val WINDOW = 12
         private const val VISION_MAX_WIDTH = 1024
 

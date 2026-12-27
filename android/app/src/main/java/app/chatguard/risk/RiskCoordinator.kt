@@ -80,6 +80,22 @@ class RiskCoordinator(
     }
 
     /**
+     * Speed 1 ONLY, synchronously, no network and no cloud enqueue: the sub-second path used by
+     * VISION_MODE, where the vision model (not [CloudAnalyzeWorker]) is the confirming tier.
+     * Returns true when it warned. [startNs] should be the frame's capture time.
+     */
+    fun fastScan(conversation: String, lines: List<ChatLine>, startNs: Long): Boolean {
+        // No "already has a preliminary" guard: in-game chat is one long conversation, and if the
+        // vision tier is down the guard would silence this tier for the rest of the session.
+        // Repeats are already prevented upstream (ChatTextParser only yields unseen lines).
+        if (lines.isEmpty()) return false
+        val local = PreFilter.scan(prefs.childName, lines)
+        if (local.level < 2) return false
+        raiseOnDeviceAlert(conversation, local.level, local.categories, lines, startNs, "regex")
+        return true
+    }
+
+    /**
      * Stage 1 of both notifies, straight from the on-device verdict with no network: warn the child
      * AND send the parent a provisional alert ("กำลังยืนยัน"). The cloud worker (stage 2) then
      * confirms or clears it. Logs the elapsed time from [submit] so the ~1s target is verifiable on

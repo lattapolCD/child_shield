@@ -42,8 +42,15 @@ class VisionCoordinator(
 
     private class Frame(val platform: String, val conversation: String, val jpeg: ByteArray, val atNs: Long)
 
-    fun submit(platform: String, conversation: String, jpeg: ByteArray) {
-        pending.set(Frame(platform, conversation, jpeg, System.nanoTime()))
+    /** Capture time of the frame that triggered the latest fast-tier (on-device) alert. */
+    @Volatile private var preliminaryAtNs = Long.MAX_VALUE
+
+    /** Called when the fast tier warned on the frame captured at [captureNs]. */
+    fun markPreliminary(captureNs: Long) { preliminaryAtNs = captureNs }
+
+    /** [captureNs] = System.nanoTime() when the frame was grabbed. */
+    fun submit(platform: String, conversation: String, jpeg: ByteArray, captureNs: Long) {
+        pending.set(Frame(platform, conversation, jpeg, captureNs))
         drain()
     }
 
@@ -88,17 +95,31 @@ class VisionCoordinator(
             while (seen.size > SEEN_MAX) seen.remove(seen.first())
             isNew
         }
-        if (!fresh) return // same messages as an earlier frame: already handled
+        // The on-device fast tier (RiskCoordinator.fastScan) may already have warned the child and
+        // sent the parent a provisional alert for this chat. This tier confirms or clears it.
+        // Only a frame captured at/after the flagged one may confirm or clear it: an older in-flight
+        // frame never contained the flagged message and must not cancel the alert as "safe".
+        val hadPreliminary = store.hasPreliminaryFor(f.conversation) && f.atNs >= preliminaryAtNs
+        if (!fresh && !hadPreliminary) return // same messages as an earlier frame: already handled
 
         if (r.result.action == "alert") {
             val alert = store.addAlert(f.conversation, r.result, r.lines, childChoice = "pending")
-            Notifications.showChildWarning(appContext, alert.id, f.conversation, warningCountdownSec)
+            // Don't show the child a second warning if the fast tier already did.
+            if (!hadPreliminary) {
+                Notifications.showChildWarning(appContext, alert.id, f.conversation, warningCountdownSec)
+            }
             Notifications.showParentAlert(appContext, alert)
             // Only metadata goes to /v1/events (no chat text, no image).
             runCatching { EventApi().post(Integer.toHexString(f.conversation.hashCode()), f.platform, r.result) }
                 .onFailure { android.util.Log.w("ChatGuard", "event post failed: ${it.message}") }
         } else {
             store.addToDigest(r.result)
+            // Vision ruled it safe: withdraw the provisional parent alert.
+            if (hadPreliminary) Notifications.cancelParentNotify(appContext, f.conversation)
+        }
+        if (hadPreliminary) {
+            store.removePreliminaryFor(f.conversation)
+            preliminaryAtNs = Long.MAX_VALUE
         }
     }
 
