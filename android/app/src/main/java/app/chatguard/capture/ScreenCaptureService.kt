@@ -146,7 +146,7 @@ class ScreenCaptureService : Service() {
                     val lines = parser.newLines(text)
                     if (lines.isNotEmpty()) {
                         for (l in lines) { window.addLast(l); while (window.size > WINDOW) window.removeFirst() }
-                        if (coordinator.fastScan(conversation, window.toList(), captureNs)) {
+                        if (coordinator.fastScan(conversation, lines, window.toList(), captureNs)) {
                             vision.markPreliminary(captureNs)
                         }
                     }

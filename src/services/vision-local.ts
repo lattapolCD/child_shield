@@ -79,7 +79,7 @@ export class LocalVisionClassifier implements VisionClassifier {
         stream: false,
         think: false, // qwen3-vl reasons by default; skip it for latency
         format: this.jsonSchema,
-        options: { temperature: 0, num_predict: 3000 }, // cap runaway repetition
+        options: { temperature: 0, num_predict: 3000, repeat_penalty: 1.15 }, // cap runaway repetition
         keep_alive: "30m", // keep the model warm between captures
         messages: [
           { role: "system", content: VISION_SYSTEM },
@@ -155,7 +155,9 @@ export class LocalVisionTranscriber {
         stream: false,
         think: false,
         format: this.jsonSchema,
-        options: { temperature: 0, num_predict: 1500 }, // cap runaway repetition
+        // repeat_penalty + cap: a busy frame (e.g. a settings screen full of text) made the model
+        // loop until num_predict and return truncated JSON (seen in the Android 10 emulator test).
+        options: { temperature: 0, num_predict: 1500, repeat_penalty: 1.15 },
         keep_alive: "30m",
         messages: [
           { role: "system", content: READ_SYSTEM },
