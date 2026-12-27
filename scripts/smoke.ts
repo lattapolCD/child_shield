@@ -1,9 +1,12 @@
 // Offline checks: no API key or network needed.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { createApp } from "../src/app.js";
 import { LocalVisionClassifier } from "../src/services/vision-local.js";
 import { parseRawChat, type Classifier } from "../src/domain.js";
 import { HeuristicClassifier } from "../src/services/heuristic.js";
+import { EventStore } from "../src/services/events.js";
+import { GuardianRegistry } from "../src/services/guardians.js";
 import { LocalClassifier } from "../src/services/local.js";
 import type { VisionTranscriber } from "../src/services/vision.js";
 
@@ -229,6 +232,243 @@ await check("LocalClassifier parses a valid Ollama response into a Classificatio
 await check("LocalClassifier throws on a schema mismatch (so the app falls back)", async () => {
   const clf = new LocalClassifier({ fetchImpl: ollamaStub({ nope: true }) });
   await assert.rejects(() => clf.classify([{ sender: "x", text: "hi" }], {}));
+});
+
+// ── Roblox ingest (route A): an experience you own posts chat to /v1/roblox/chat ────────────────
+const GROOMING_LINES = [
+  { messageId: "m1", sender: "darkking99", text: "เดี๋ยวพี่ให้ robux นะ แต่อย่าบอกแม่นะ เป็นความลับของเรา" },
+  { messageId: "m2", sender: "mint_01", text: "ได้ค่ะ" },
+];
+
+/** A fresh nonce every call: replay protection refuses the same one twice. */
+const robloxBatch = (over: Record<string, unknown> = {}) => ({
+  universeId: "123",
+  jobId: "job-abc",
+  subject: "mint_01",
+  nonce: randomUUID(),
+  sentAt: new Date().toISOString(),
+  messages: GROOMING_LINES,
+  ...over,
+});
+
+const robloxEvents = new EventStore();
+const robloxApp = createApp({
+  classifier: new HeuristicClassifier(),
+  events: robloxEvents,
+  robloxToken: "test-token",
+});
+
+const postRoblox = (body: unknown, token: string | undefined, a = robloxApp) =>
+  a.request("/v1/roblox/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(token ? { "x-ingest-token": token } : {}) },
+    body: JSON.stringify(body),
+  });
+
+await check("/v1/roblox/chat is off without a configured token", async () => {
+  delete process.env.ROBLOX_INGEST_TOKEN;
+  const off = createApp({ classifier: new HeuristicClassifier() });
+  assert.equal((await postRoblox(robloxBatch(), "anything", off)).status, 503);
+});
+
+await check("/v1/roblox/chat rejects a missing or wrong token", async () => {
+  assert.equal((await postRoblox(robloxBatch(), undefined)).status, 401);
+  assert.equal((await postRoblox(robloxBatch(), "wrong-token")).status, 401);
+});
+
+await check("/v1/roblox/chat rejects unknown fields and a missing nonce (strict schema)", async () => {
+  assert.equal((await postRoblox(robloxBatch({ image: "data:image/png;base64,AAAA" }), "test-token")).status, 400);
+  const { nonce: _dropped, ...noNonce } = robloxBatch();
+  assert.equal((await postRoblox(noNonce, "test-token")).status, 400);
+});
+
+await check("/v1/roblox/chat flags grooming and records a metadata-only event", async () => {
+  const before = robloxEvents.list(500).length;
+  const res = await postRoblox(robloxBatch(), "test-token");
+  const d = (await res.json()) as any;
+  assert.equal(res.status, 200);
+  assert.ok(d.riskLevel >= 2, `expected an alert-worthy risk level, got ${d.riskLevel}`);
+  assert.equal(d.action, "alert");
+  assert.ok(d.categories.includes("grooming"));
+  // The verdict must not carry the chat back out to the game server.
+  assert.equal(d.messages, undefined);
+  assert.equal(d.analysis, undefined);
+  const added = robloxEvents.list(500).slice(0, robloxEvents.list(500).length - before);
+  assert.equal(added.length, 1);
+  assert.equal(added[0]!.platform, "Roblox");
+  assert.match(added[0]!.conversationId!, /^[0-9a-f]{32}$/);
+  assert.equal(JSON.stringify(added[0]).includes("robux"), false); // no text stored
+});
+
+await check("/v1/roblox/chat drops duplicates by messageId (callback fires per recipient)", async () => {
+  const d = (await (
+    await postRoblox(robloxBatch({ messages: [...GROOMING_LINES, ...GROOMING_LINES] }), "test-token")
+  ).json()) as any;
+  assert.equal(d.accepted, 2);
+});
+
+await check("/v1/roblox/chat stores nothing for benign chat", async () => {
+  const before = robloxEvents.list(500).length;
+  const d = (await (
+    await postRoblox(
+      robloxBatch({ messages: [{ messageId: "b1", sender: "a", text: "gg เล่นดีมาก" }] }),
+      "test-token",
+    )
+  ).json()) as any;
+  assert.equal(d.riskLevel, 0);
+  assert.equal(d.eventId, undefined);
+  assert.equal(robloxEvents.list(500).length, before);
+});
+
+await check("/v1/roblox/chat refuses a replayed nonce", async () => {
+  const batch = robloxBatch();
+  assert.equal((await postRoblox(batch, "test-token")).status, 200);
+  assert.equal((await postRoblox(batch, "test-token")).status, 409);
+});
+
+await check("/v1/roblox/chat refuses a stale or unparseable sentAt", async () => {
+  const old = new Date(Date.now() - 60 * 60_000).toISOString();
+  assert.equal((await postRoblox(robloxBatch({ sentAt: old }), "test-token")).status, 400);
+  assert.equal((await postRoblox(robloxBatch({ sentAt: "not-a-date" }), "test-token")).status, 400);
+});
+
+await check("/v1/roblox/chat rate-limits one game server and says when to retry", async () => {
+  const limited = createApp({
+    classifier: new HeuristicClassifier(),
+    robloxToken: "test-token",
+    robloxLimits: { perServerPerMin: 2 },
+  });
+  assert.equal((await postRoblox(robloxBatch(), "test-token", limited)).status, 200);
+  assert.equal((await postRoblox(robloxBatch(), "test-token", limited)).status, 200);
+  const third = await postRoblox(robloxBatch(), "test-token", limited);
+  assert.equal(third.status, 429);
+  assert.ok(Number(third.headers.get("retry-after")) > 0);
+  // A different game server in the same universe keeps its own bucket.
+  const other = await postRoblox(robloxBatch({ jobId: "job-other" }), "test-token", limited);
+  assert.equal(other.status, 200);
+});
+
+// ── Guardian read side: the Android inbox polls GET /v1/events ───────────────────────────────────
+await check("GET /v1/events needs the guardian token once one is set", async () => {
+  const guarded = createApp({ classifier: new HeuristicClassifier(), guardianToken: "parent-token" });
+  assert.equal((await guarded.request("/v1/events")).status, 401);
+  const ok = await guarded.request("/v1/events", { headers: { "x-guardian-token": "parent-token" } });
+  assert.equal(ok.status, 200);
+});
+
+await check("GET /v1/events filters by since and rejects a bad timestamp", async () => {
+  const store = new EventStore();
+  store.add({ categories: ["grooming"], severity: "high", riskLevel: 3, urgent: true, source: "text" });
+  const a = createApp({ classifier: new HeuristicClassifier(), events: store });
+
+  const all = (await (await a.request("/v1/events")).json()) as any;
+  assert.equal(all.events.length, 1);
+
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const none = (await (await a.request(`/v1/events?since=${future}`)).json()) as any;
+  assert.equal(none.events.length, 0);
+
+  assert.equal((await a.request("/v1/events?since=nope")).status, 400);
+});
+
+// ── Per-guardian scoping: one token must not read every child's events ──────────────────────────
+const GUARDIANS = [
+  { guardianId: "g_somchai", token: "a".repeat(32), childIds: ["c_mint"] },
+  { guardianId: "g_nid", token: "b".repeat(32), childIds: ["c_pete"] },
+];
+
+function scopedApp() {
+  const store = new EventStore();
+  const base = { categories: ["grooming"] as const, severity: "high" as const, riskLevel: 3, urgent: true };
+  store.add({ ...base, categories: ["grooming"], childId: "c_mint", source: "text" });
+  store.add({ ...base, categories: ["grooming"], childId: "c_pete", source: "text" });
+  store.add({ ...base, categories: ["grooming"], source: "text" }); // no childId: belongs to nobody
+  return createApp({
+    classifier: new HeuristicClassifier(),
+    events: store,
+    guardians: new GuardianRegistry(GUARDIANS),
+  });
+}
+
+const readEvents = (a: ReturnType<typeof createApp>, token?: string) =>
+  a.request("/v1/events", { headers: token ? { "x-guardian-token": token } : {} });
+
+await check("a guardian reads only their own child's events", async () => {
+  const a = scopedApp();
+  const mine = (await (await readEvents(a, "a".repeat(32))).json()) as any;
+  assert.equal(mine.events.length, 1);
+  assert.equal(mine.events[0].childId, "c_mint");
+
+  const theirs = (await (await readEvents(a, "b".repeat(32))).json()) as any;
+  assert.equal(theirs.events.length, 1);
+  assert.equal(theirs.events[0].childId, "c_pete");
+});
+
+await check("an event with no childId reaches no scoped guardian (fails closed)", async () => {
+  const a = scopedApp();
+  for (const token of ["a".repeat(32), "b".repeat(32)]) {
+    const d = (await (await readEvents(a, token)).json()) as any;
+    assert.equal(d.events.every((e: any) => e.childId !== undefined), true);
+  }
+});
+
+await check("an unknown or missing guardian token is refused in scoped mode", async () => {
+  const a = scopedApp();
+  assert.equal((await readEvents(a)).status, 401);
+  assert.equal((await readEvents(a, "c".repeat(32))).status, 401);
+});
+
+await check("GUARDIAN_TOKEN stops working once GUARDIANS is configured", async () => {
+  const a = createApp({
+    classifier: new HeuristicClassifier(),
+    guardians: new GuardianRegistry(GUARDIANS),
+    guardianToken: "legacy-all-access-token",
+  });
+  assert.equal((await readEvents(a, "legacy-all-access-token")).status, 401);
+  assert.equal((await readEvents(a, "a".repeat(32))).status, 200);
+});
+
+await check("GuardianRegistry refuses malformed config instead of starting unscoped", () => {
+  assert.throws(() => GuardianRegistry.fromEnv({ GUARDIANS: "{not json" } as NodeJS.ProcessEnv), /not valid JSON/);
+  assert.throws(
+    () => GuardianRegistry.fromEnv({ GUARDIANS: JSON.stringify([{ guardianId: "g", token: "short" }]) } as NodeJS.ProcessEnv),
+    /invalid/,
+  );
+  assert.throws(
+    () => GuardianRegistry.fromEnv({ GUARDIANS: JSON.stringify([GUARDIANS[0], GUARDIANS[0]]) } as NodeJS.ProcessEnv),
+    /duplicate guardianId/,
+  );
+  assert.equal(GuardianRegistry.fromEnv({} as NodeJS.ProcessEnv).configured, false);
+});
+
+await check("/v1/roblox/chat tags the event with the childId from the experience config", async () => {
+  const store = new EventStore();
+  const a = createApp({
+    classifier: new HeuristicClassifier(),
+    events: store,
+    robloxToken: "test-token",
+    guardians: new GuardianRegistry(GUARDIANS),
+  });
+  const res = await postRoblox(robloxBatch({ childId: "c_mint" }), "test-token", a);
+  assert.equal(res.status, 200);
+  assert.equal(store.list(10)[0]!.childId, "c_mint");
+
+  const d = (await (await readEvents(a, "a".repeat(32))).json()) as any;
+  assert.equal(d.events.length, 1);
+});
+
+await check("POST /v1/events needs the device token once one is set", async () => {
+  const a = createApp({ classifier: new HeuristicClassifier(), deviceToken: "device-token" });
+  const ev = { categories: ["scam"], severity: "low", riskLevel: 1, urgent: false, source: "text" };
+  const send = (token?: string) =>
+    a.request("/v1/events", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(token ? { "x-device-token": token } : {}) },
+      body: JSON.stringify(ev),
+    });
+  assert.equal((await send()).status, 401);
+  assert.equal((await send("nope")).status, 401);
+  assert.equal((await send("device-token")).status, 201);
 });
 
 console.log(`\n${passed} checks passed`);

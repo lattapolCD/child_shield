@@ -26,7 +26,24 @@ fails or is refused, the endpoint falls back to the keyword rules and returns `d
     `qwen3-vl:4b` tag is a thinking model that ignores `think:false` and returns empty content.
   - `qwen-vl-read`: local Qwen-VL only transcribes; the text `CLASSIFIER` (e.g. `qwen` = chatguard-qwen) judges
   - Example: `curl localhost:8787/v1/analyze-image -F image=@chat.png -F me=mint_01 -F platform=Roblox`
+- `POST /v1/roblox/chat` ingest from a Roblox experience **you own** (header `x-ingest-token`, needs
+  `ROBLOX_INGEST_TOKEN`; off and returns 503 without it). Exact chat text, no screenshot and no OCR — a server
+  script observes chat and posts batches. Returns a verdict only; stores a metadata-only event when
+  `riskLevel >= 2`. Roblox exposes **no** API for chat in experiences you don't own, so this covers pilots and
+  labelled training data, not a child playing other people's games. Setup and limits: [roblox/](roblox/README.md).
+  Guarded by a per-game-server rate limit (`ROBLOX_RATE_PER_MIN`, 429 + `Retry-After`), a global cap, and
+  replay rejection on `nonce` + `sentAt` (409 / 400)
+- `GET /v1/events` the guardian app's read side: metadata only, `?since=<iso>` for incremental polling,
+  `x-guardian-token` required. With `GUARDIANS` configured each token resolves to one guardian and
+  returns **only their own children's** events; an event with no `childId` reaches nobody (fails closed),
+  and `GUARDIAN_TOKEN` — which reads every child — stops being accepted. The Android parent inbox renders
+  these next to its local evidence, clearly marked as carrying no chat text
+- `POST /v1/events` takes `x-device-token` once `DEVICE_TOKEN` is set, so a stranger can't inject a fake
+  alert into a parent's inbox
 - `src/services/heuristic.ts` keyword rules (Thai + English), `src/services/classifier.ts` Claude structured output
+- `src/services/roblox.ts` Roblox batch schema, token check, dedupe, opaque conversation id
+- `src/services/ratelimit.ts` sliding-window limiter + nonce replay cache (per process only)
+- `src/services/guardians.ts` which guardian may read which child's events (static config, no rotation yet)
 - `src/services/local.ts` local Qwen (Ollama) classifier — no credits; fine-tune it via [training/](training/README.md)
 - `src/services/analysis-schema.ts` shared prompt + output schema used by every LLM classifier
 - `src/legal.ts` category -> laws/hotlines table. **Have a lawyer review it** before showing it to real users

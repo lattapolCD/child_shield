@@ -29,6 +29,26 @@ data class AlertRecord(
     val source: String = "cloud", // "cloud" (confirmed by LLM) | "preliminary" (on-device, awaiting confirm)
 )
 
+/**
+ * A metadata-only event read back from the server (GET /v1/events) — for example chat captured by
+ * the Roblox ingest in an experience the operator owns.
+ *
+ * There is deliberately no message text in it. Evidence stays where it was captured, so a card built
+ * from one of these says what kind of risk was seen and when, and nothing a parent can read as a
+ * transcript. Local [AlertRecord]s are the ones that carry the chat.
+ */
+data class ServerEvent(
+    val id: String,
+    val atIso: String,
+    val platform: String,
+    val conversationId: String,
+    val riskLevel: Int,
+    val severity: String,
+    val categories: List<String>,
+    val urgent: Boolean,
+    val sha256: String,
+)
+
 object Categories {
     /** Thai labels for the category ids the backend returns. */
     val TH = mapOf(

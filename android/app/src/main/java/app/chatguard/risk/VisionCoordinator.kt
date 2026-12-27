@@ -110,8 +110,15 @@ class VisionCoordinator(
             }
             Notifications.showParentAlert(appContext, alert)
             // Only metadata goes to /v1/events (no chat text, no image).
-            runCatching { EventApi().post(Integer.toHexString(f.conversation.hashCode()), f.platform, r.result) }
-                .onFailure { android.util.Log.w("ChatGuard", "event post failed: ${it.message}") }
+            runCatching {
+                EventApi().post(
+                    Integer.toHexString(f.conversation.hashCode()),
+                    f.platform,
+                    r.result,
+                    childId = prefs.childId,
+                    deviceToken = prefs.deviceToken,
+                )
+            }.onFailure { android.util.Log.w("ChatGuard", "event post failed: ${it.message}") }
         } else {
             store.addToDigest(r.result)
             // Vision ruled it safe: withdraw the provisional parent alert.

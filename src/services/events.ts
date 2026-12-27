@@ -17,6 +17,9 @@ export const SafetyEvent = z
     platform: z.string().max(50).optional(),
     // An opaque id for the conversation (e.g. a hash) — NOT the chat content.
     conversationId: z.string().max(200).optional(),
+    // Opaque id of the enrolled child this event belongs to. Reads are filtered by it, so an event
+    // without one is visible to no scoped guardian (see services/guardians.ts). Never a name or UserId.
+    childId: z.string().max(100).optional(),
     categories: z.array(z.enum(CATEGORIES)).max(16),
     severity: z.enum(SEVERITIES),
     riskLevel: z.number().int().min(0).max(3),

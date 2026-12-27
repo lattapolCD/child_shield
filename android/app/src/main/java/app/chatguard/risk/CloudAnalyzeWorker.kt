@@ -38,7 +38,8 @@ class CloudAnalyzeWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         if (lines.isEmpty()) return Result.success()
 
         val store = EvidenceStore(applicationContext)
-        val childName = Prefs(applicationContext).childName
+        val prefs = Prefs(applicationContext)
+        val childName = prefs.childName
         return try {
             // Tier 1b: the embedding screener stand-in. If it (and the keyword tier) say the
             // conversation is safe, nothing leaves the device.
@@ -61,7 +62,15 @@ class CloudAnalyzeWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
                 Notifications.showParentAlert(applicationContext, alert)
                 // Send ONLY metadata to the server (no chat text, no media).
                 runCatching {
-                    withContext(Dispatchers.IO) { EventApi().post(conversationId(conversation), platform, result) }
+                    withContext(Dispatchers.IO) {
+                        EventApi().post(
+                            conversationId(conversation),
+                            platform,
+                            result,
+                            childId = prefs.childId,
+                            deviceToken = prefs.deviceToken,
+                        )
+                    }
                 }.onFailure { android.util.Log.w("ChatGuard", "event post failed: ${it.message}") }
             } else {
                 store.addToDigest(result)
